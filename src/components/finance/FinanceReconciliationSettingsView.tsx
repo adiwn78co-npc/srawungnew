@@ -219,7 +219,7 @@ export const FinanceReconciliationSettingsView: React.FC<
             Minimum Reconciliation Amount &amp; Pembukuan Alokasi Kas Otomatis
           </h3>
           <p className="text-xs text-[#787774] mt-0.5">
-            Atur batas minimum rekonsiliasi Cash Advance secara dinamis dengan persetujuan Direktur, serta pantau pembukuan Kas Program, Kas Umum WIJNA, dan Kas Rekonsiliasi.
+            Atur batas minimum rekonsiliasi Cash Advance secara dinamis dengan persetujuan Direktur, serta pantau pembukuan Kas Program, Reconciliation, dan Kas Rekonsiliasi.
           </p>
         </div>
 
@@ -460,7 +460,7 @@ export const FinanceReconciliationSettingsView: React.FC<
                   <tr className="bg-[#F7F7F5] text-[#5F5E5B] font-semibold">
                     <th className="py-1.5 px-2.5 border border-[#E5E5E3]">Kondisi Net Balance</th>
                     <th className="py-1.5 px-2.5 border border-[#E5E5E3]">Kategori</th>
-                    <th className="py-1.5 px-2.5 border border-[#E5E5E3]">Tujuan Alokasi Otomatis</th>
+                    <th className="py-1.5 px-2.5 border border-[#E5E5E3]">Penyelesaian Otomatis</th>
                     <th className="py-1.5 px-2.5 border border-[#E5E5E3]">Status</th>
                   </tr>
                 </thead>
@@ -471,10 +471,10 @@ export const FinanceReconciliationSettingsView: React.FC<
                     </td>
                     <td className="py-1.5 px-2.5 border border-[#E5E5E3]">Sisa Uang Muka</td>
                     <td className="py-1.5 px-2.5 border border-[#E5E5E3] font-semibold text-sky-800">
-                      Kas Umum WIJNA
+                      Reconciliation
                     </td>
                     <td className="py-1.5 px-2.5 border border-[#E5E5E3]">
-                      Dialokasikan ke Kas Umum
+                      Dialokasikan ke Reconciliation
                     </td>
                   </tr>
                   <tr>
@@ -607,7 +607,7 @@ export const FinanceReconciliationSettingsView: React.FC<
                 Pembukuan Alokasi Kas Rekonsiliasi Terintegrasi
               </h4>
               <p className="text-[11px] text-[#787774]">
-                Membedakan secara tegas antara Kas Program asal, Kas Umum WIJNA, Dana WIJNA – Kas Rekonsiliasi, dan Kewajiban Pembayaran kepada Pemohon (1 entri per Nomor CA).
+                Membedakan secara tegas antara Kas Program asal, Reconciliation, Dana WIJNA – Kas Rekonsiliasi, dan Kewajiban Pembayaran kepada Pemohon (1 entri per Nomor CA).
               </p>
             </div>
           </div>
@@ -628,7 +628,7 @@ export const FinanceReconciliationSettingsView: React.FC<
           </div>
 
           <div className="p-3 rounded-md border border-sky-200 bg-sky-50/40">
-            <div className="text-[11px] font-semibold text-sky-900">2. Kas Umum WIJNA</div>
+            <div className="text-[11px] font-semibold text-sky-900">2. Reconciliation</div>
             <div className="text-sm font-bold font-mono text-sky-900 mt-1">
               {formatRupiah(accountingBuckets.kasUmumAllocated)}
             </div>
@@ -672,7 +672,7 @@ export const FinanceReconciliationSettingsView: React.FC<
                   <th className="py-2 px-3">Ref. Nomor CA</th>
                   <th className="py-2 px-3">Kas Program Asal</th>
                   <th className="py-2 px-3 text-right">Net Balance</th>
-                  <th className="py-2 px-3">Akun Tujuan Alokasi</th>
+                  <th className="py-2 px-3">Penyelesaian</th>
                   <th className="py-2 px-3">Status Pembukuan</th>
                   <th className="py-2 px-3">Jejak Koreksi</th>
                 </tr>

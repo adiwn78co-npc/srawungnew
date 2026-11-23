@@ -6090,7 +6090,7 @@ async function startServer() {
         action: 'Tutup Laporan Cash Advance',
         entityType: 'CASH_ADVANCE',
         entityId: found.id,
-        details: `Laporan Cash Advance ${found.advanceNumber} telah ditutup oleh ${currentUser.name}. Realisasi: Rp ${computedRealized.toLocaleString('id-ID')}, Net Balance: ${reconResult.netBalance < 0 ? '-' : ''}Rp ${Math.abs(reconResult.netBalance).toLocaleString('id-ID')}, Tujuan Alokasi: ${reconResult.allocationTargetLabel}. Link PDF Expensify: ${found.expensifyPdfLink}`,
+        details: `Laporan Cash Advance ${found.advanceNumber} telah ditutup oleh ${currentUser.name}. Realisasi: Rp ${computedRealized.toLocaleString('id-ID')}, Net Balance: ${reconResult.netBalance < 0 ? '-' : ''}Rp ${Math.abs(reconResult.netBalance).toLocaleString('id-ID')}, Penyelesaian: ${reconResult.allocationTargetLabel}. Link PDF Expensify: ${found.expensifyPdfLink}`,
         timestamp: nowIso,
       });
     });

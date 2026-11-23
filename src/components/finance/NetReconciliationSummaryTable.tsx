@@ -175,10 +175,10 @@ export const NetReconciliationSummaryTable: React.FC<NetReconciliationSummaryTab
           </td>
         </tr>
 
-        {/* 6. Tujuan Alokasi Dana */}
+        {/* 6. Penyelesaian */}
         <tr>
           <td className="py-1.5 px-2.5 border border-black text-black font-medium bg-white">
-            Tujuan Alokasi Dana
+            Penyelesaian
           </td>
           <td
             colSpan={2}

@@ -116,9 +116,9 @@ export function computeCashAdvanceReconciliation(
     settlementType = 'AUTO_ALLOCATED_GENERAL_CASH';
     settlementTypeLabel = 'Alokasi Otomatis — Sisa di Bawah Batas Minimum';
     allocationCategory = 'KAS_UMUM_WIJNA';
-    allocationTargetLabel = 'Kas Umum WIJNA';
+    allocationTargetLabel = 'Reconciliation';
     obligationAmount = 0;
-    obligationDirectionLabel = `Dialokasikan otomatis ke Kas Umum WIJNA (Rp ${netBalance.toLocaleString('id-ID')})`;
+    obligationDirectionLabel = `Dialokasikan otomatis ke Reconciliation (Rp ${netBalance.toLocaleString('id-ID')})`;
     generalCashAllocatedAmount = netBalance;
     isAutoCompleted = true;
   } else if (netBalance > 0 && netBalance >= minAmount) {
@@ -168,7 +168,7 @@ export function computeCashAdvanceReconciliation(
     isSettled = isReportSubmittedOrClosed;
   } else if (settlementType === 'AUTO_ALLOCATED_GENERAL_CASH') {
     paymentStatus = 'SELESAI_OTOMATIS';
-    paymentStatusLabel = 'Dialokasikan ke Kas Umum';
+    paymentStatusLabel = 'Dialokasikan ke Reconciliation';
     reconciliationStatus = isReportSubmittedOrClosed ? 'Selesai' : 'Menunggu Rekonsiliasi';
     isSettled = isReportSubmittedOrClosed;
   } else if (settlementType === 'AUTO_ALLOCATED_RECONCILIATION_CASH') {

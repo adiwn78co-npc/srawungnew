@@ -281,7 +281,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
       'Kekurangan Wajib Dibayarkan WIJNA (Rp)': impl.totalPaymentRequired,
       'Sudah Dibayarkan ke Pemohon (Rp)': impl.totalPaymentCompleted,
       'Masih Harus Dibayarkan (Rp)': impl.totalPaymentOutstanding,
-      'Alokasi Kas Umum WIJNA (Rp)': impl.totalGeneralCashAllocated,
+      'Alokasi Reconciliation (Rp)': impl.totalGeneralCashAllocated,
       'Alokasi Kas Rekonsiliasi WIJNA (Rp)': impl.totalReconciliationCashAllocated,
       'Progres Penyelesaian (%)': impl.completionPercent,
       'Status Implementasi': impl.status,
@@ -301,7 +301,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
       'Net Balance (Rp)': item.reconciliation.netBalance,
       'Minimum Reconciliation Berlaku (Rp)': item.reconciliation.minimumReconciliationAmount,
       'Jenis Penyelesaian': item.reconciliation.settlementTypeLabel,
-      'Tujuan Alokasi Dana': item.reconciliation.allocationTargetLabel,
+      Penyelesaian: item.reconciliation.allocationTargetLabel,
       'Nominal Kewajiban (Rp)': item.reconciliation.obligationAmount,
       'Status Pengembalian / Pembayaran': item.reconciliation.paymentStatusLabel,
       'Status Rekonsiliasi': item.reconciliation.reconciliationStatus,
@@ -396,7 +396,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.text(
-      `Total CA: ${formatRupiah(summaryTotals.totalCa)}   |   Realisasi: ${formatRupiah(summaryTotals.totalRealized)}   |   Net Balance: ${formatSignedRupiah(summaryTotals.netBalance)}   |   Kas Umum WIJNA: ${formatRupiah(summaryTotals.generalCash)}   |   Kas Rekonsiliasi: ${formatRupiah(summaryTotals.reconCash)}`,
+      `Total CA: ${formatRupiah(summaryTotals.totalCa)}   |   Realisasi: ${formatRupiah(summaryTotals.totalRealized)}   |   Net Balance: ${formatSignedRupiah(summaryTotals.netBalance)}   |   Reconciliation: ${formatRupiah(summaryTotals.generalCash)}   |   Kas Rekonsiliasi: ${formatRupiah(summaryTotals.reconCash)}`,
       margin,
       y
     );
@@ -450,7 +450,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
         { label: 'Uang Muka', x: margin + 92, w: 30 },
         { label: 'Realisasi', x: margin + 122, w: 30 },
         { label: 'Net Balance', x: margin + 152, w: 30 },
-        { label: 'Tujuan Alokasi', x: margin + 182, w: 48 },
+        { label: 'Penyelesaian', x: margin + 182, w: 48 },
         { label: 'Status', x: margin + 230, w: 43 },
       ];
 
@@ -822,7 +822,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
                 </div>
                 <div className="text-xs font-mono text-[#252525] mt-1 space-y-0.5">
                   <div>
-                    Kas Umum:{' '}
+                    Reconciliation:{' '}
                     <strong className="text-sky-700">
                       {formatRupiah(selectedImplementation.totalGeneralCashAllocated)}
                     </strong>
@@ -917,7 +917,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
                     <th className="py-2.5 px-3 text-right">Uang Muka</th>
                     <th className="py-2.5 px-3 text-right">Realisasi</th>
                     <th className="py-2.5 px-3 text-right">Net Balance</th>
-                    <th className="py-2.5 px-3">Tujuan Alokasi</th>
+                    <th className="py-2.5 px-3">Penyelesaian</th>
                     <th className="py-2.5 px-3">Status Pengembalian / Bayar</th>
                     <th className="py-2.5 px-3">Rekonsiliasi</th>
                     <th className="py-2.5 px-3 text-right">Aksi</th>
@@ -1068,7 +1068,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
                   {formatSignedRupiah(totals.totalNetBalance)}
                 </div>
                 <div className="text-[11px] text-[#787774] mt-0.5">
-                  Kas Umum: {formatRupiah(totals.totalGeneralCashAllocated)} · Rekonsiliasi:{' '}
+                  Reconciliation: {formatRupiah(totals.totalGeneralCashAllocated)} · Kas Rekonsiliasi:{' '}
                   {formatRupiah(totals.totalReconciliationCashAllocated)}
                 </div>
               </div>
@@ -1218,7 +1218,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
                 <option value="SUDAH_DIKEMBALIKAN">Sudah Dikembalikan ke Kas Program</option>
                 <option value="MENUNGGU_PEMBAYARAN">Wajib Dibayarkan kepada Pemohon</option>
                 <option value="SUDAH_DIBAYARKAN">Sudah Dibayarkan kepada Pemohon</option>
-                <option value="SELESAI_OTOMATIS">Dialokasikan Otomatis (Kas Umum / Rekonsiliasi)</option>
+                <option value="SELESAI_OTOMATIS">Dialokasikan Otomatis (Reconciliation / Kas Rekonsiliasi)</option>
                 <option value="SEIMBANG">Seimbang (Rp 0)</option>
                 <option value="MENUNGGU_REALISASI">Menunggu Realisasi Belanja</option>
               </select>
@@ -1332,7 +1332,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
                           )}
                           {impl.totalGeneralCashAllocated > 0 && (
                             <div className="text-sky-700">
-                              Kas Umum WIJNA:{' '}
+                              Reconciliation:{' '}
                               <span className="font-mono">
                                 {formatRupiah(impl.totalGeneralCashAllocated)}
                               </span>
@@ -1422,7 +1422,7 @@ export const ImplementationCashAdvanceSummaryView: React.FC<
 
             <div className="p-3 rounded-md bg-[#F7F7F5] border border-[#E5E5E3] text-xs space-y-1">
               <div className="flex justify-between">
-                <span className="text-[#787774]">Tujuan Alokasi:</span>
+                <span className="text-[#787774]">Penyelesaian:</span>
                 <strong className="text-[#252525]">
                   {settlingItem.reconciliation.allocationTargetLabel}
                 </strong>
