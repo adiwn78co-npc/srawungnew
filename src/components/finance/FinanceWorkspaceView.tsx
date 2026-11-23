@@ -47,6 +47,8 @@ import { formatRupiah } from '../../lib/terbilang.js';
 import { api } from '../../lib/api.js';
 import { CashAdvanceFormModal } from './CashAdvanceFormModal.js';
 import { CashAdvanceDetailModal } from './CashAdvanceDetailModal.js';
+import { ImplementationCashAdvanceSummaryView } from './ImplementationCashAdvanceSummaryView.js';
+import { FinanceReconciliationSettingsView } from './FinanceReconciliationSettingsView.js';
 import { ProgramStructureView } from '../program/ProgramStructureView.js';
 import {
   MasterBudgetItem,
@@ -81,6 +83,8 @@ export type FinanceTab =
   | 'cash-advance'
   | 'cash-advance-tambahan'
   | 'laporan-keuangan'
+  | 'implementation-summary'
+  | 'finance-settings'
   | 'revision-history';
 
 export type { MasterBudgetItem };
@@ -1439,6 +1443,21 @@ export const FinanceWorkspaceView: React.FC<FinanceWorkspaceViewProps> = ({
       ).length,
     },
     {
+      id: 'implementation-summary',
+      stepBadge: 'REKAP CA',
+      label: 'Ringkasan Implementasi CA',
+      desc: 'Ringkasan Cash Advance, realisasi belanja, Net Balance & alokasi kas per implementasi',
+      icon: Layers,
+      badgeCount: cashAdvances.filter((ca) => ca.status !== 'Ditolak').length,
+    },
+    {
+      id: 'finance-settings',
+      stepBadge: 'CONFIG',
+      label: 'Pengaturan Finance',
+      desc: 'Minimum Reconciliation Amount (persetujuan Direktur) & pembukuan alokasi kas otomatis',
+      icon: Sliders,
+    },
+    {
       id: 'revision-history',
       stepBadge: 'AUDIT',
       label: 'Jejak Revisi',
@@ -1578,9 +1597,9 @@ export const FinanceWorkspaceView: React.FC<FinanceWorkspaceViewProps> = ({
           </div>
         </div>
 
-        {/* Navigation Tabs across the Integrated Modules (Structured 4-Column Grid Without Scrollbar) */}
+        {/* Navigation Tabs across the Integrated Modules (Structured 5-Column Grid Without Scrollbar) */}
         <div className="mt-3 p-2 bg-[#FAFAF9] border border-[#EDEDEC] rounded-lg">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-1.5">
             {workspaceTabs.map((tab, idx) => {
               const isActive = activeTab === tab.id;
               return (
@@ -3545,6 +3564,34 @@ export const FinanceWorkspaceView: React.FC<FinanceWorkspaceViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* RINGKASAN CASH ADVANCE & REALISASI BELANJA PER IMPLEMENTASI           */}
+      {/* ===================================================================== */}
+      {activeTab === 'implementation-summary' && (
+        <ImplementationCashAdvanceSummaryView
+          currentUser={currentUser}
+          onInspectCashAdvance={(ca) => setSelectedCaDetail(ca)}
+          onOpenFinanceSettings={() => setActiveTab('finance-settings')}
+          onRefreshParent={() => {
+            fetchAndSyncAllData(true);
+            onRefreshData?.();
+          }}
+        />
+      )}
+
+      {/* ===================================================================== */}
+      {/* PENGATURAN FINANCE (MINIMUM RECONCILIATION AMOUNT & ALOKASI KAS)      */}
+      {/* ===================================================================== */}
+      {activeTab === 'finance-settings' && (
+        <FinanceReconciliationSettingsView
+          currentUser={currentUser}
+          onRefreshParent={() => {
+            fetchAndSyncAllData(true);
+            onRefreshData?.();
+          }}
+        />
       )}
 
       {/* ===================================================================== */}

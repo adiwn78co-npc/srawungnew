@@ -45,7 +45,16 @@ import type {
   EmployeeTrainingRecord,
   EmployeeTrainingApprovalStatus,
   AttendanceAuditTrailEntry,
+  FinanceReconciliationSettings,
+  CashReconciliationLedgerEntry,
+  CashReconciliationCorrectionEntry,
 } from './src/types/index.ts';
+import {
+  computeCashAdvanceReconciliation,
+  createDefaultFinanceReconciliationSettings,
+  normalizeMinimumReconciliationAmount,
+  resolveCashAdvanceRealizationMetrics,
+} from './src/lib/cashAdvanceReconciliation.ts';
 import {
   generateProgramCode,
   getRomanMonth,
@@ -923,11 +932,22 @@ async function startServer() {
     '/auth/signup',
   ]);
 
-  app.get('/api/health', async (_req: Request, res: Response) => {
+  app.get('/api/health', async (req: Request, res: Response) => {
     const diag = db.getDiagnostics();
-    res.status(200).json({
+    const authUser = authenticateBearerToken(req);
+    const isAdminViewer =
+      authUser && (authUser.role === 'director' || authUser.role === 'system_admin');
+    if (isAdminViewer) {
+      return res.status(200).json({
+        status: diag.operational ? 'ok' : 'starting',
+        operational: diag.operational,
+        database: diag,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return res.status(200).json({
       status: diag.operational ? 'ok' : 'starting',
-      database: diag,
+      operational: diag.operational,
       timestamp: new Date().toISOString(),
     });
   });
@@ -5579,9 +5599,23 @@ async function startServer() {
       }
       if (d.approvalHubItems) {
         delete d.approvalHubItems[`apv-tor-${id}`];
+        delete d.approvalHubItems[`apv-finsum-${id}`];
         for (const caId of removedCaIds) {
           delete d.approvalHubItems[`apv-ca-${caId}`];
           delete d.approvalHubItems[`apv-finrep-${caId}`];
+        }
+      }
+      if (Array.isArray(d.cashReconciliationLedger)) {
+        d.cashReconciliationLedger = d.cashReconciliationLedger.filter(
+          (entry) => entry.torId !== id && !removedCaIds.has(entry.cashAdvanceId)
+        );
+      }
+      if (d.activityMonitoringRecords) {
+        for (const key of Object.keys(d.activityMonitoringRecords)) {
+          const rec = d.activityMonitoringRecords[key];
+          if (rec && (rec as any).torId === id) {
+            delete d.activityMonitoringRecords[key];
+          }
         }
       }
       syncApprovalHubData(d);
@@ -5692,6 +5726,11 @@ async function startServer() {
     const targetTor = data.tors.find((t) => t.id === body.torId);
     if (!targetTor) {
       return res.status(400).json({ error: 'TOR referensi tidak valid' });
+    }
+    if (!canUserAccessTorRecord(currentUser, targetTor, data)) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Anda tidak memiliki hak akses untuk mengajukan Cash Advance pada ToR ini.',
+      });
     }
 
     const existingForTor = (data.cashAdvances || []).filter((c) => c.torId === targetTor.id);
@@ -6018,6 +6057,12 @@ async function startServer() {
       );
       const pct = found.totalAmount > 0 ? Math.round((computedRealized / found.totalAmount) * 100) : 0;
 
+      const reconSettings = ensureFinanceReconciliationSettingsInDraft(draft);
+      const reconResult = syncCashReconciliationLedgerForCa(draft, found, {
+        nowIso,
+        lockIfAutoSettled: false,
+      });
+
       draft.cashAdvanceAuditLogs[found.torId].unshift({
         id: `audit-close-${Date.now()}`,
         torId: found.torId,
@@ -6026,11 +6071,13 @@ async function startServer() {
         actorName: currentUser.name,
         actorRole: currentUser.role,
         action: 'Tutup Laporan Cash Advance (Expensify PDF)',
-        details: `Menutup laporan ${found.advanceNumber} (${found.implementationTimelineSummary || 'Implementasi'}) dengan Realisasi Rp ${computedRealized.toLocaleString('id-ID')} dan lampiran Link PDF Expensify: ${found.expensifyPdfLink}. Status: Menunggu Pemeriksaan Finance.`,
+        details: `Menutup laporan ${found.advanceNumber} (${found.implementationTimelineSummary || 'Implementasi'}) dengan Realisasi Rp ${computedRealized.toLocaleString('id-ID')}, Net Balance ${reconResult.netBalance < 0 ? '-' : ''}Rp ${Math.abs(reconResult.netBalance).toLocaleString('id-ID')} (Batas Min. Rp ${reconSettings.minimumReconciliationAmount.toLocaleString('id-ID')} · Alokasi: ${reconResult.allocationTargetLabel}), dan lampiran Link PDF Expensify: ${found.expensifyPdfLink}. Status: Menunggu Pemeriksaan Finance.`,
         totalAdvance: found.totalAmount,
         totalSpent: computedRealized,
         totalRemaining: remaining,
         totalShortage: shortage,
+        netBalance: reconResult.netBalance,
+        allocationTarget: reconResult.allocationTargetLabel,
         percentUsed: pct,
         itemCount: (found.items || []).length,
       });
@@ -6043,7 +6090,7 @@ async function startServer() {
         action: 'Tutup Laporan Cash Advance',
         entityType: 'CASH_ADVANCE',
         entityId: found.id,
-        details: `Laporan Cash Advance ${found.advanceNumber} telah ditutup oleh ${currentUser.name}. Realisasi: Rp ${computedRealized.toLocaleString('id-ID')}. Link PDF Expensify: ${found.expensifyPdfLink}`,
+        details: `Laporan Cash Advance ${found.advanceNumber} telah ditutup oleh ${currentUser.name}. Realisasi: Rp ${computedRealized.toLocaleString('id-ID')}, Net Balance: ${reconResult.netBalance < 0 ? '-' : ''}Rp ${Math.abs(reconResult.netBalance).toLocaleString('id-ID')}, Tujuan Alokasi: ${reconResult.allocationTargetLabel}. Link PDF Expensify: ${found.expensifyPdfLink}`,
         timestamp: nowIso,
       });
     });
@@ -6124,6 +6171,10 @@ async function startServer() {
         updatedRecord = found;
         syncTorBudgetInDraft(draft, found.torId);
         syncApprovalHubData(draft);
+        syncCashReconciliationLedgerForCa(draft, found, {
+          nowIso,
+          lockIfAutoSettled: found.reportApprovalStatus === 'Telah Disetujui',
+        });
 
         const finHubItem = draft.approvalHubItems?.[`apv-finrep-${found.id}`];
         const parentTor = (draft.tors || []).find((t) => t.id === found.torId);
@@ -6906,7 +6957,17 @@ async function startServer() {
         }
         draft.cashAdvances.splice(idx, 1);
         deleted = true;
+        if (draft.approvalHubItems) {
+          delete draft.approvalHubItems[`apv-ca-${item.id}`];
+          delete draft.approvalHubItems[`apv-finrep-${item.id}`];
+        }
+        if (Array.isArray(draft.cashReconciliationLedger)) {
+          draft.cashReconciliationLedger = draft.cashReconciliationLedger.filter(
+            (entry) => entry.cashAdvanceId !== item.id
+          );
+        }
         syncTorBudgetInDraft(draft, item.torId);
+        syncApprovalHubData(draft);
 
         draft.auditLogs.unshift({
           id: `log-${Date.now()}`,
@@ -7035,11 +7096,12 @@ async function startServer() {
     res.json({ summary, auditLogs });
   });
 
-  app.post('/api/cash-advance-summaries/:torId', (req: Request, res: Response) => {
+  app.post('/api/cash-advance-summaries/:torId', async (req: Request, res: Response) => {
     const { torId } = req.params;
     const { summaryRows, reportDate, note, actionType } = req.body;
     const currentUser = getCurrentUser(req);
     const now = new Date();
+    const nowIso = now.toISOString();
 
     const totalAdvance = (summaryRows || []).reduce((acc: number, r: any) => acc + (Number(r.advanceAmount) || 0), 0);
     const totalSpent = (summaryRows || []).reduce((acc: number, r: any) => acc + (Number(r.actualSpent) || 0), 0);
@@ -7051,6 +7113,7 @@ async function startServer() {
       (acc: number, r: any) => acc + Math.max(0, (Number(r.actualSpent) || 0) - (Number(r.advanceAmount) || 0)),
       0
     );
+    const netBalance = totalRemaining - totalShortage;
     const percentUsed = totalAdvance > 0 ? Math.round((totalSpent / totalAdvance) * 100) : 0;
 
     const existingSummary = db.getData().cashAdvanceSummaries?.[torId] || {};
@@ -7059,13 +7122,14 @@ async function startServer() {
       ...existingSummary,
       torId,
       summaryRows,
-      reportDate: reportDate || now.toISOString().slice(0, 10),
+      reportDate: reportDate || nowIso.slice(0, 10),
       totalAdvance,
       totalSpent,
       totalRemaining,
       totalShortage,
+      netBalance,
       percentUsed,
-      updatedAt: now.toISOString(),
+      updatedAt: nowIso,
       updatedBy: currentUser.name,
       updatedByRole: currentUser.role,
     };
@@ -7073,16 +7137,19 @@ async function startServer() {
     const auditEntry = {
       id: `audit-sum-${Date.now()}`,
       torId,
-      timestamp: now.toISOString(),
+      timestamp: nowIso,
       actorId: currentUser.id,
       actorName: currentUser.name,
       actorRole: currentUser.role,
       action: actionType || 'Pembaruan Ringkasan Realisasi Belanja',
-      details: note || `Pembaruan realisasi belanja Cash Advance: Total Uang Muka Rp ${totalAdvance.toLocaleString('id-ID')}, Realisasi Belanja Rp ${totalSpent.toLocaleString('id-ID')}, Akumulasi Sisa Rp ${totalRemaining.toLocaleString('id-ID')}, Akumulasi Kekurangan Rp ${totalShortage.toLocaleString('id-ID')} (${percentUsed}%).`,
+      details:
+        note ||
+        `Pembaruan realisasi belanja Cash Advance: Total Uang Muka Rp ${totalAdvance.toLocaleString('id-ID')}, Realisasi Belanja Rp ${totalSpent.toLocaleString('id-ID')}, Net Balance ${netBalance < 0 ? '-' : ''}Rp ${Math.abs(netBalance).toLocaleString('id-ID')} (${percentUsed}%).`,
       totalAdvance,
       totalSpent,
       totalRemaining,
       totalShortage,
+      netBalance,
       percentUsed,
       itemCount: (summaryRows || []).length,
     };
@@ -7092,6 +7159,14 @@ async function startServer() {
         draft.cashAdvanceSummaries = {};
       }
       draft.cashAdvanceSummaries[torId] = summaryRecord;
+
+      // Sinkronkan ledger rekonsiliasi secara otomatis untuk setiap CA pada ToR ini (tanpa duplikasi)
+      const linkedCas = (draft.cashAdvances || []).filter(
+        (ca) => ca.torId === torId && ca.status !== 'Ditolak'
+      );
+      for (const ca of linkedCas) {
+        syncCashReconciliationLedgerForCa(draft, ca, { nowIso });
+      }
 
       if (!draft.cashAdvanceAuditLogs) {
         draft.cashAdvanceAuditLogs = {};
@@ -7111,9 +7186,11 @@ async function startServer() {
         entityType: 'CASH_ADVANCE_SUMMARY',
         entityId: torId,
         details: auditEntry.details,
-        timestamp: now.toISOString(),
+        timestamp: nowIso,
       });
     });
+
+    await db.commitPendingWrites('POST /api/cash-advance-summaries/:torId');
 
     res.json({
       success: true,
@@ -7316,6 +7393,655 @@ async function startServer() {
       success: true,
       summary: updatedSummary,
       auditLogs: db.getData().cashAdvanceAuditLogs?.[torId] || [],
+    });
+  });
+
+  // ============================================================================
+  // PENGEMBANGAN CASH ADVANCE: NET RECONCILIATION, MINIMUM RECONCILIATION AMOUNT,
+  // AUTOMATIC CASH ALLOCATION & RINGKASAN IMPLEMENTASI
+  // ============================================================================
+
+  function ensureFinanceReconciliationSettingsInDraft(draft: any): FinanceReconciliationSettings {
+    if (
+      !draft.financeReconciliationSettings ||
+      typeof draft.financeReconciliationSettings !== 'object' ||
+      typeof draft.financeReconciliationSettings.minimumReconciliationAmount !== 'number'
+    ) {
+      draft.financeReconciliationSettings = createDefaultFinanceReconciliationSettings();
+    }
+    if (!Array.isArray(draft.financeReconciliationSettings.history)) {
+      draft.financeReconciliationSettings.history = [];
+    }
+    if (draft.financeReconciliationSettings.pendingProposal === undefined) {
+      draft.financeReconciliationSettings.pendingProposal = null;
+    }
+    return draft.financeReconciliationSettings;
+  }
+
+  function syncCashReconciliationLedgerForCa(
+    draft: any,
+    ca: CashAdvanceRecord,
+    options?: {
+      nowIso?: string;
+      forceUnlockForCorrection?: boolean;
+      overrideRealizedAmount?: number;
+      lockIfAutoSettled?: boolean;
+      overrideIsSettled?: boolean;
+      settledActor?: { id: string; name: string };
+      settlementReference?: string;
+      settlementNotes?: string;
+      settledAt?: string;
+    }
+  ): CashReconciliationLedgerEntry {
+    const nowIso = options?.nowIso || new Date().toISOString();
+    const settings = ensureFinanceReconciliationSettingsInDraft(draft);
+    if (!Array.isArray(draft.cashReconciliationLedger)) {
+      draft.cashReconciliationLedger = [];
+    }
+
+    const ledgerId = `recon-ca-${ca.id}`;
+    const existingIdx = draft.cashReconciliationLedger.findIndex(
+      (e: CashReconciliationLedgerEntry) => e.id === ledgerId || e.cashAdvanceId === ca.id
+    );
+    const existing: CashReconciliationLedgerEntry | undefined =
+      existingIdx >= 0 ? draft.cashReconciliationLedger[existingIdx] : undefined;
+
+    // Transaksi yang sudah dikunci/selesai tidak diubah secara diam-diam kecuali melalui alur koreksi resmi
+    if (existing?.isLocked && !options?.forceUnlockForCorrection && options?.overrideIsSettled === undefined) {
+      return existing;
+    }
+
+    const parentTor = (draft.tors || []).find((t: Tor) => t.id === ca.torId);
+    const matchedProgram = (draft.programs || []).find(
+      (p: Program) =>
+        (ca.programId && p.id === ca.programId) ||
+        (parentTor?.programId && p.id === parentTor.programId) ||
+        (ca.programName && p.name.trim().toLowerCase() === ca.programName.trim().toLowerCase())
+    );
+
+    const programId = matchedProgram?.id || ca.programId || parentTor?.programId || '';
+    const programName =
+      matchedProgram?.name || ca.programName || parentTor?.programName || ca.activityTitle || 'Program WIJNA';
+    const sourceCashName = programName;
+
+    const liveMetrics = resolveCashAdvanceRealizationMetrics(ca, draft.cashAdvanceSummaries);
+    const totalAdvance = liveMetrics.totalAdvance;
+    const totalRealized =
+      typeof options?.overrideRealizedAmount === 'number' && Number.isFinite(options.overrideRealizedAmount)
+        ? Math.max(0, Math.round(options.overrideRealizedAmount))
+        : liveMetrics.totalRealized;
+    const grossRemaining =
+      typeof options?.overrideRealizedAmount === 'number'
+        ? Math.max(0, totalAdvance - totalRealized)
+        : liveMetrics.grossRemaining;
+    const grossShortfall =
+      typeof options?.overrideRealizedAmount === 'number'
+        ? Math.max(0, totalRealized - totalAdvance)
+        : liveMetrics.grossShortfall;
+    const hasRealizationData =
+      typeof options?.overrideRealizedAmount === 'number' ? true : liveMetrics.hasRealizationData;
+
+    const isReportSubmittedOrClosed = Boolean(
+      ca.isReported ||
+        ca.reportApprovalStatus === 'Telah Disetujui' ||
+        options?.overrideIsSettled
+    );
+    const effectiveSettled =
+      options?.overrideIsSettled !== undefined
+        ? Boolean(options.overrideIsSettled)
+        : Boolean(existing?.isSettled);
+
+    const computed = computeCashAdvanceReconciliation({
+      totalAdvance,
+      totalRealized,
+      grossRemaining,
+      grossShortfall,
+      minimumReconciliationAmount: settings.minimumReconciliationAmount,
+      programName,
+      sourceCashName,
+      hasRealizationData,
+      isReportSubmittedOrClosed,
+      isSettled: effectiveSettled,
+    });
+
+    const shouldLock =
+      options?.overrideIsSettled === true ||
+      (Boolean(options?.lockIfAutoSettled) && computed.isAutoCompleted && computed.isSettled);
+
+    const entry: CashReconciliationLedgerEntry = {
+      id: ledgerId,
+      cashAdvanceId: ca.id,
+      advanceNumber: ca.advanceNumber,
+      torId: ca.torId || '',
+      torNumber: ca.torNumber || parentTor?.torNumber || '',
+      programId,
+      programName,
+      sourceCashName,
+      activityTitle: ca.activityTitle || parentTor?.title || '',
+      requesterId: ca.requesterId || '',
+      requesterName: ca.requesterName || '',
+      requestDate: ca.requestDate || ca.createdAt?.slice(0, 10) || '',
+      disbursedDate:
+        ca.signatures?.disbursedBy?.date ||
+        ca.signatures?.disbursedBy?.confirmedAt ||
+        existing?.disbursedDate ||
+        '',
+      totalAdvance: computed.totalAdvance,
+      totalRealized: computed.totalRealized,
+      grossRemaining: computed.grossRemaining,
+      grossShortfall: computed.grossShortfall,
+      netBalance: computed.netBalance,
+      appliedMinimumAmount: computed.minimumReconciliationAmount,
+      settlementType: computed.settlementType,
+      allocationCategory: computed.allocationCategory,
+      allocationTargetLabel: computed.allocationTargetLabel,
+      obligationAmount: computed.obligationAmount,
+      returnRequiredAmount: computed.returnRequiredAmount,
+      returnCompletedAmount: computed.returnCompletedAmount,
+      paymentRequiredAmount: computed.paymentRequiredAmount,
+      paymentCompletedAmount: computed.paymentCompletedAmount,
+      generalCashAllocatedAmount: computed.generalCashAllocatedAmount,
+      reconciliationCashAllocatedAmount: computed.reconciliationCashAllocatedAmount,
+      paymentStatus: computed.paymentStatus,
+      reconciliationStatus: computed.reconciliationStatus,
+      isSettled: computed.isSettled,
+      isLocked: shouldLock ? true : Boolean(options?.forceUnlockForCorrection ? false : existing?.isLocked),
+      settledAt:
+        options?.settledAt ||
+        (options?.overrideIsSettled === true ? nowIso : options?.overrideIsSettled === false ? undefined : existing?.settledAt),
+      settledById:
+        options?.settledActor?.id ||
+        (options?.overrideIsSettled === false ? undefined : existing?.settledById),
+      settledByName:
+        options?.settledActor?.name ||
+        (options?.overrideIsSettled === false ? undefined : existing?.settledByName),
+      settlementReference:
+        options?.settlementReference !== undefined
+          ? options.settlementReference
+          : options?.overrideIsSettled === false
+            ? undefined
+            : existing?.settlementReference,
+      settlementNotes:
+        options?.settlementNotes !== undefined
+          ? options.settlementNotes
+          : options?.overrideIsSettled === false
+            ? undefined
+            : existing?.settlementNotes,
+      correctionHistory: existing?.correctionHistory || [],
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (existingIdx >= 0) {
+      draft.cashReconciliationLedger[existingIdx] = entry;
+    } else {
+      draft.cashReconciliationLedger.push(entry);
+    }
+
+    return entry;
+  }
+
+  function syncAllCashReconciliationLedgerInDraft(draft: any, nowIso?: string): void {
+    const cas: CashAdvanceRecord[] = Array.isArray(draft.cashAdvances) ? draft.cashAdvances : [];
+    const activeIds = new Set<string>();
+    for (const ca of cas) {
+      if (!ca?.id || ca.status === 'Ditolak') continue;
+      activeIds.add(ca.id);
+      syncCashReconciliationLedgerForCa(draft, ca, { nowIso });
+    }
+    if (Array.isArray(draft.cashReconciliationLedger)) {
+      draft.cashReconciliationLedger = draft.cashReconciliationLedger.filter(
+        (e: CashReconciliationLedgerEntry) => activeIds.has(e.cashAdvanceId)
+      );
+    }
+  }
+
+  // 1. GET Minimum Reconciliation Amount Settings
+  app.get('/api/finance/reconciliation-settings', async (_req: Request, res: Response) => {
+    try {
+      await db.refreshFromMysqlIfStale(0);
+    } catch {
+      // gunakan snapshot memori terbaru jika MySQL sedang busy
+    }
+    const data = db.getData();
+    const settings =
+      data.financeReconciliationSettings &&
+      typeof data.financeReconciliationSettings.minimumReconciliationAmount === 'number'
+        ? data.financeReconciliationSettings
+        : createDefaultFinanceReconciliationSettings();
+    res.json({ settings });
+  });
+
+  // 2. POST Propose Minimum Reconciliation Amount Change (Hanya Finance)
+  app.post('/api/finance/reconciliation-settings/propose', async (req: Request, res: Response) => {
+    const currentUser = getCurrentUser(req);
+    const isFinanceActor =
+      currentUser.role === 'finance' ||
+      currentUser.role === 'system_admin' ||
+      (currentUser.roleTitle || '').toLowerCase().includes('finance');
+
+    if (!isFinanceActor) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Hanya Finance yang berwenang mengusulkan perubahan Minimum Reconciliation Amount.',
+      });
+    }
+
+    const rawAmount = Number(req.body?.proposedAmount);
+    const reason = String(req.body?.reason || '').trim();
+
+    if (!Number.isFinite(rawAmount) || rawAmount < 0 || rawAmount > 100_000_000_000) {
+      return res.status(400).json({
+        error: 'Nominal Minimum Reconciliation Amount harus berupa angka valid (>= Rp 0).',
+      });
+    }
+    if (!reason || reason.length < 5) {
+      return res.status(400).json({
+        error: 'Alasan pengajuan perubahan Minimum Reconciliation Amount wajib diisi (minimal 5 karakter).',
+      });
+    }
+
+    const proposedAmount = Math.round(rawAmount);
+    const nowIso = new Date().toISOString();
+    let updatedSettings: FinanceReconciliationSettings | null = null;
+
+    db.update((draft) => {
+      const settings = ensureFinanceReconciliationSettingsInDraft(draft);
+      settings.pendingProposal = {
+        id: `minrecon-prop-${Date.now()}`,
+        currentAmount: settings.minimumReconciliationAmount,
+        proposedAmount,
+        reason,
+        proposedById: currentUser.id,
+        proposedByName: currentUser.name,
+        proposedByRole: currentUser.roleTitle || currentUser.role,
+        proposedAt: nowIso,
+        status: 'Menunggu Persetujuan Direktur',
+      };
+      updatedSettings = settings;
+
+      // Notifikasi kepada Direktur
+      if (!Array.isArray(draft.approvalNotifications)) {
+        draft.approvalNotifications = [];
+      }
+      const directorIds = (draft.users || [])
+        .filter((u) => u.role === 'director' && u.isActive !== false)
+        .map((u) => u.id);
+      if (directorIds.length > 0) {
+        draft.approvalNotifications.unshift({
+          id: `notif-minrecon-prop-${Date.now()}`,
+          approvalItemId: settings.pendingProposal.id,
+          referenceNumber: 'FIN-MIN-RECON',
+          documentTitle: 'Usulan Perubahan Minimum Reconciliation Amount',
+          categoryCode: 'laporan_keuangan_akhir',
+          categoryLabel: 'Pengaturan Finance',
+          eventType: 'NEW_SUBMISSION',
+          message: `[Pengaturan Finance] ${currentUser.name} mengusulkan perubahan Minimum Reconciliation Amount dari Rp ${settings.minimumReconciliationAmount.toLocaleString('id-ID')} menjadi Rp ${proposedAmount.toLocaleString('id-ID')}. Menunggu persetujuan Direktur.`,
+          targetUserIds: directorIds,
+          targetRoleCodes: ['Direktur'],
+          createdAt: nowIso,
+          isReadByUserIds: [],
+        });
+      }
+
+      draft.auditLogs.unshift({
+        id: `log-minrecon-prop-${Date.now()}`,
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorRole: currentUser.roleTitle || currentUser.role,
+        action: 'Usulan Perubahan Minimum Reconciliation Amount',
+        entityType: 'FINANCE_SETTING',
+        entityId: 'minimum_reconciliation_amount',
+        details: `Finance (${currentUser.name}) mengusulkan perubahan Minimum Reconciliation Amount dari Rp ${settings.minimumReconciliationAmount.toLocaleString('id-ID')} menjadi Rp ${proposedAmount.toLocaleString('id-ID')}. Alasan: ${reason}`,
+        timestamp: nowIso,
+      });
+    });
+
+    await db.commitPendingWrites('POST /api/finance/reconciliation-settings/propose');
+    res.json({
+      message: 'Usulan perubahan Minimum Reconciliation Amount berhasil dikirim dan menunggu persetujuan Direktur.',
+      settings: updatedSettings,
+    });
+  });
+
+  // 3. POST Decide Minimum Reconciliation Amount Proposal (Hanya Direktur)
+  app.post('/api/finance/reconciliation-settings/decide', async (req: Request, res: Response) => {
+    const currentUser = getCurrentUser(req);
+    const isDirectorActor =
+      currentUser.role === 'director' || currentUser.role === 'system_admin';
+
+    if (!isDirectorActor) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Hanya Direktur yang berwenang menyetujui atau menolak perubahan Minimum Reconciliation Amount.',
+      });
+    }
+
+    const decision = req.body?.decision === 'approve' ? 'approve' : req.body?.decision === 'reject' ? 'reject' : '';
+    const notes = String(req.body?.notes || '').trim();
+    if (!decision) {
+      return res.status(400).json({ error: 'Keputusan harus berupa "approve" atau "reject".' });
+    }
+
+    const currentSettings = db.getData().financeReconciliationSettings;
+    if (!currentSettings?.pendingProposal || currentSettings.pendingProposal.status !== 'Menunggu Persetujuan Direktur') {
+      return res.status(400).json({
+        error: 'Tidak ada usulan perubahan Minimum Reconciliation Amount yang menunggu persetujuan.',
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    let updatedSettings: FinanceReconciliationSettings | null = null;
+
+    db.update((draft) => {
+      const settings = ensureFinanceReconciliationSettingsInDraft(draft);
+      const prop = settings.pendingProposal;
+      if (!prop) return;
+
+      const previousAmount = settings.minimumReconciliationAmount;
+      const newAmount = decision === 'approve' ? normalizeMinimumReconciliationAmount(prop.proposedAmount) : previousAmount;
+
+      settings.history.unshift({
+        id: `minrecon-hist-${Date.now()}`,
+        previousAmount,
+        newAmount: prop.proposedAmount,
+        reason: prop.reason,
+        proposedById: prop.proposedById,
+        proposedByName: prop.proposedByName,
+        proposedAt: prop.proposedAt,
+        status: decision === 'approve' ? 'Disetujui' : 'Ditolak',
+        approvedById: currentUser.id,
+        approvedByName: currentUser.name,
+        approvedAt: nowIso,
+        approvalNotes: notes || (decision === 'approve' ? 'Disetujui oleh Direktur.' : 'Ditolak oleh Direktur.'),
+      });
+
+      if (decision === 'approve') {
+        settings.minimumReconciliationAmount = newAmount;
+        settings.updatedAt = nowIso;
+        settings.updatedByName = prop.proposedByName;
+        settings.approvedByName = currentUser.name;
+      }
+
+      settings.pendingProposal = null;
+      updatedSettings = settings;
+
+      // Hitung ulang ledger transaksi yang belum dikunci dengan standar minimum baru
+      if (decision === 'approve') {
+        syncAllCashReconciliationLedgerInDraft(draft, nowIso);
+      }
+
+      // Notifikasi ke Finance pengusul
+      if (!Array.isArray(draft.approvalNotifications)) {
+        draft.approvalNotifications = [];
+      }
+      if (prop.proposedById) {
+        draft.approvalNotifications.unshift({
+          id: `notif-minrecon-dec-${Date.now()}`,
+          approvalItemId: prop.id,
+          referenceNumber: 'FIN-MIN-RECON',
+          documentTitle: 'Keputusan Minimum Reconciliation Amount',
+          categoryCode: 'laporan_keuangan_akhir',
+          categoryLabel: 'Pengaturan Finance',
+          eventType: decision === 'approve' ? 'FINAL_COMPLETED' : 'REVISION_REQUIRED',
+          message:
+            decision === 'approve'
+              ? `[Pengaturan Finance] Direktur (${currentUser.name}) MENYETUJUI perubahan Minimum Reconciliation Amount dari Rp ${previousAmount.toLocaleString('id-ID')} menjadi Rp ${prop.proposedAmount.toLocaleString('id-ID')}. Standar baru kini aktif untuk seluruh transaksi Cash Advance.`
+              : `[Pengaturan Finance] Direktur (${currentUser.name}) MENOLAK usulan perubahan Minimum Reconciliation Amount menjadi Rp ${prop.proposedAmount.toLocaleString('id-ID')}. Catatan: ${notes || '-'}.`,
+          targetUserIds: [prop.proposedById],
+          targetRoleCodes: ['A2'],
+          createdAt: nowIso,
+          isReadByUserIds: [],
+        });
+      }
+
+      draft.auditLogs.unshift({
+        id: `log-minrecon-dec-${Date.now()}`,
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorRole: currentUser.roleTitle || currentUser.role,
+        action:
+          decision === 'approve'
+            ? 'Persetujuan Minimum Reconciliation Amount'
+            : 'Penolakan Usulan Minimum Reconciliation Amount',
+        entityType: 'FINANCE_SETTING',
+        entityId: 'minimum_reconciliation_amount',
+        details:
+          decision === 'approve'
+            ? `Direktur (${currentUser.name}) menyetujui perubahan Minimum Reconciliation Amount dari Rp ${previousAmount.toLocaleString('id-ID')} menjadi Rp ${prop.proposedAmount.toLocaleString('id-ID')} (diusulkan oleh ${prop.proposedByName}). Catatan: ${notes || '-'}`
+            : `Direktur (${currentUser.name}) menolak usulan perubahan Minimum Reconciliation Amount ke Rp ${prop.proposedAmount.toLocaleString('id-ID')} (diusulkan oleh ${prop.proposedByName}). Nominal aktif tetap Rp ${previousAmount.toLocaleString('id-ID')}. Catatan: ${notes || '-'}`,
+        timestamp: nowIso,
+      });
+    });
+
+    await db.commitPendingWrites('POST /api/finance/reconciliation-settings/decide');
+    res.json({
+      message:
+        decision === 'approve'
+          ? 'Minimum Reconciliation Amount baru telah disetujui dan aktif di seluruh sistem.'
+          : 'Usulan perubahan Minimum Reconciliation Amount telah ditolak.',
+      settings: updatedSettings,
+    });
+  });
+
+  // 4. GET Ringkasan Cash Advance & Realisasi Belanja per Implementasi (Terintegrasi MySQL)
+  app.get('/api/finance/implementation-summary', async (_req: Request, res: Response) => {
+    try {
+      await db.refreshFromMysqlIfStale(0);
+    } catch {
+      // fallback to latest synchronized snapshot
+    }
+
+    const nowIso = new Date().toISOString();
+    let ledgerChanged = false;
+    const beforeCount = (db.getData().cashReconciliationLedger || []).length;
+
+    db.update((draft) => {
+      ensureFinanceReconciliationSettingsInDraft(draft);
+      syncAllCashReconciliationLedgerInDraft(draft, nowIso);
+      const afterCount = (draft.cashReconciliationLedger || []).length;
+      if (afterCount !== beforeCount) {
+        ledgerChanged = true;
+      }
+    });
+
+    if (ledgerChanged) {
+      try {
+        await db.commitPendingWrites('GET /api/finance/implementation-summary (sync-ledger)');
+      } catch {
+        // non-blocking read sync
+      }
+    }
+
+    const data = db.getData();
+    const reconAuditLogs = (data.auditLogs || [])
+      .filter(
+        (l) =>
+          l.entityType === 'FINANCE_SETTING' ||
+          l.entityType === 'CASH_RECONCILIATION' ||
+          l.entityType === 'CASH_ADVANCE' ||
+          l.entityType === 'CASH_ADVANCE_SUMMARY'
+      )
+      .slice(0, 150);
+
+    res.json({
+      settings: data.financeReconciliationSettings || createDefaultFinanceReconciliationSettings(),
+      ledgerEntries: data.cashReconciliationLedger || [],
+      cashAdvances: data.cashAdvances || [],
+      programs: data.programs || [],
+      tors: data.tors || [],
+      cashAdvanceSummaries: data.cashAdvanceSummaries || {},
+      auditLogs: reconAuditLogs,
+    });
+  });
+
+  // 5. POST Konfirmasi Penyelesaian Pengembalian ke Kas Program / Pembayaran kepada Pemohon
+  app.post('/api/finance/reconciliation-ledger/:cashAdvanceId/settle', async (req: Request, res: Response) => {
+    const { cashAdvanceId } = req.params;
+    const currentUser = getCurrentUser(req);
+    const isAuthorized =
+      currentUser.role === 'finance' ||
+      currentUser.role === 'director' ||
+      currentUser.role === 'system_admin' ||
+      (currentUser.roleTitle || '').toLowerCase().includes('finance');
+
+    if (!isAuthorized) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Hanya Finance atau Direktur yang berwenang mengonfirmasi penyelesaian pengembalian/pembayaran Cash Advance.',
+      });
+    }
+
+    const settlementReference = String(req.body?.settlementReference || '').trim().slice(0, 120);
+    const settlementNotes = String(req.body?.settlementNotes || '').trim().slice(0, 500);
+    const settledDateRaw = String(req.body?.settledDate || '').trim();
+    const nowIso = new Date().toISOString();
+    const settledAt = /^\d{4}-\d{2}-\d{2}$/.test(settledDateRaw)
+      ? `${settledDateRaw}T${nowIso.slice(11)}`
+      : nowIso;
+
+    let updatedEntry: CashReconciliationLedgerEntry | null = null;
+    try {
+      db.update((draft) => {
+        const ca = (draft.cashAdvances || []).find((c) => c.id === cashAdvanceId);
+        if (!ca) {
+          throw Object.assign(new Error('Cash Advance tidak ditemukan.'), { statusCode: 404 });
+        }
+
+        const entry = syncCashReconciliationLedgerForCa(draft, ca, {
+          nowIso,
+          overrideIsSettled: true,
+          settledActor: { id: currentUser.id, name: currentUser.name },
+          settlementReference,
+          settlementNotes,
+          settledAt,
+        });
+        updatedEntry = entry;
+
+        const actionLabel =
+          entry.settlementType === 'RETURN_TO_PROGRAM_CASH'
+            ? 'Konfirmasi Pengembalian Dana ke Kas Program'
+            : entry.settlementType === 'PAY_TO_REQUESTER'
+              ? 'Konfirmasi Pembayaran Kekurangan kepada Pemohon'
+              : 'Konfirmasi Penyelesaian Rekonsiliasi Cash Advance';
+
+        draft.auditLogs.unshift({
+          id: `log-recon-settle-${Date.now()}`,
+          actorId: currentUser.id,
+          actorName: currentUser.name,
+          actorRole: currentUser.roleTitle || currentUser.role,
+          action: actionLabel,
+          entityType: 'CASH_RECONCILIATION',
+          entityId: ca.id,
+          details: `${actionLabel} untuk ${ca.advanceNumber} (${entry.programName}). Net Balance: ${entry.netBalance < 0 ? '-' : ''}Rp ${Math.abs(entry.netBalance).toLocaleString('id-ID')}. Tujuan: ${entry.allocationTargetLabel}. Referensi: ${settlementReference || '-'}. Catatan: ${settlementNotes || '-'}.`,
+          timestamp: nowIso,
+        });
+      });
+    } catch (err: any) {
+      return res.status(err?.statusCode || 400).json({ error: err?.message || 'Gagal mengonfirmasi penyelesaian.' });
+    }
+
+    await db.commitPendingWrites('POST /api/finance/reconciliation-ledger/:cashAdvanceId/settle');
+    res.json({
+      message: 'Penyelesaian rekonsiliasi Cash Advance berhasil dikonfirmasi dan tercatat ke pembukuan.',
+      entry: updatedEntry,
+    });
+  });
+
+  // 6. POST Koreksi Resmi Rekonsiliasi Cash Advance (Dengan Jejak Audit Wajib)
+  app.post('/api/finance/reconciliation-ledger/:cashAdvanceId/correct', async (req: Request, res: Response) => {
+    const { cashAdvanceId } = req.params;
+    const currentUser = getCurrentUser(req);
+    const isAuthorized =
+      currentUser.role === 'finance' ||
+      currentUser.role === 'director' ||
+      currentUser.role === 'system_admin' ||
+      (currentUser.roleTitle || '').toLowerCase().includes('finance');
+
+    if (!isAuthorized) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Hanya Finance atau Direktur yang berwenang melakukan koreksi rekonsiliasi Cash Advance.',
+      });
+    }
+
+    const newRealizedAmountRaw = Number(req.body?.newRealizedAmount);
+    const reason = String(req.body?.reason || '').trim();
+    const resetSettlementStatus = Boolean(req.body?.resetSettlementStatus);
+
+    if (!Number.isFinite(newRealizedAmountRaw) || newRealizedAmountRaw < 0 || newRealizedAmountRaw > 100_000_000_000) {
+      return res.status(400).json({ error: 'Nominal realisasi belanja hasil koreksi tidak valid.' });
+    }
+    if (!reason || reason.length < 5) {
+      return res.status(400).json({
+        error: 'Alasan koreksi wajib diisi (minimal 5 karakter) untuk jejak audit keuangan.',
+      });
+    }
+
+    const newRealizedAmount = Math.round(newRealizedAmountRaw);
+    const nowIso = new Date().toISOString();
+    let updatedEntry: CashReconciliationLedgerEntry | null = null;
+
+    try {
+      db.update((draft) => {
+        const ca = (draft.cashAdvances || []).find((c) => c.id === cashAdvanceId);
+        if (!ca) {
+          throw Object.assign(new Error('Cash Advance tidak ditemukan.'), { statusCode: 404 });
+        }
+
+        const prevEntry = syncCashReconciliationLedgerForCa(draft, ca, { nowIso });
+        const prevRealized = prevEntry.totalRealized;
+        const prevNetBalance = prevEntry.netBalance;
+        const prevCategory = prevEntry.allocationCategory;
+        const prevPayStatus = prevEntry.paymentStatus;
+
+        ca.realizedAmount = newRealizedAmount;
+        ca.updatedAt = nowIso;
+
+        const nextEntry = syncCashReconciliationLedgerForCa(draft, ca, {
+          nowIso,
+          forceUnlockForCorrection: true,
+          overrideRealizedAmount: newRealizedAmount,
+          overrideIsSettled: resetSettlementStatus ? false : undefined,
+        });
+
+        const correctionRecord: CashReconciliationCorrectionEntry = {
+          id: `corr-${Date.now()}`,
+          correctedAt: nowIso,
+          correctedById: currentUser.id,
+          correctedByName: currentUser.name,
+          correctedByRole: currentUser.roleTitle || currentUser.role,
+          reason,
+          previousRealizedAmount: prevRealized,
+          newRealizedAmount,
+          previousNetBalance: prevNetBalance,
+          newNetBalance: nextEntry.netBalance,
+          previousAllocationCategory: prevCategory,
+          newAllocationCategory: nextEntry.allocationCategory,
+          previousPaymentStatus: prevPayStatus,
+          newPaymentStatus: nextEntry.paymentStatus,
+        };
+        nextEntry.correctionHistory = [correctionRecord, ...(nextEntry.correctionHistory || [])];
+        updatedEntry = nextEntry;
+
+        syncTorBudgetInDraft(draft, ca.torId);
+
+        draft.auditLogs.unshift({
+          id: `log-recon-corr-${Date.now()}`,
+          actorId: currentUser.id,
+          actorName: currentUser.name,
+          actorRole: currentUser.roleTitle || currentUser.role,
+          action: 'Koreksi Rekonsiliasi Cash Advance',
+          entityType: 'CASH_RECONCILIATION',
+          entityId: ca.id,
+          details: `Koreksi resmi untuk ${ca.advanceNumber} (${nextEntry.programName}). Realisasi diubah dari Rp ${prevRealized.toLocaleString('id-ID')} menjadi Rp ${newRealizedAmount.toLocaleString('id-ID')}; Net Balance berubah dari ${prevNetBalance < 0 ? '-' : ''}Rp ${Math.abs(prevNetBalance).toLocaleString('id-ID')} menjadi ${nextEntry.netBalance < 0 ? '-' : ''}Rp ${Math.abs(nextEntry.netBalance).toLocaleString('id-ID')} (Alokasi: ${nextEntry.allocationTargetLabel}). Alasan: ${reason}`,
+          timestamp: nowIso,
+        });
+      });
+    } catch (err: any) {
+      return res.status(err?.statusCode || 400).json({ error: err?.message || 'Gagal melakukan koreksi rekonsiliasi.' });
+    }
+
+    await db.commitPendingWrites('POST /api/finance/reconciliation-ledger/:cashAdvanceId/correct');
+    res.json({
+      message: 'Koreksi rekonsiliasi Cash Advance berhasil dicatat dengan jejak audit lengkap.',
+      entry: updatedEntry,
     });
   });
 
@@ -7552,13 +8278,23 @@ async function startServer() {
   // --- ACTIVITY DOCUMENTATION (MODUL 05: DOCUMENTATION) APIS ---
   app.get('/api/documentation-list/:torId', (req: Request, res: Response) => {
     const { torId } = req.params;
+    const currentUser = getCurrentUser(req);
     const data = db.getData();
+    const targetTor = (data.tors || []).find((t) => t.id === torId);
+    if (!targetTor) {
+      return res.status(404).json({ error: 'Dokumen ToR tidak ditemukan' });
+    }
+    if (!canUserAccessTorRecord(currentUser, targetTor, data)) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Anda tidak memiliki hak akses untuk melihat dokumentasi ToR ini.',
+      });
+    }
     const listFromArr = (data.activityDocumentationList || []).filter((d) => d.torId === torId);
     if (listFromArr.length > 0) {
       return res.json(listFromArr);
     }
 
-    const single = data.activityDocumentations?.[torId] || data.tors.find((t) => t.id === torId)?.documentation;
+    const single = data.activityDocumentations?.[torId] || targetTor.documentation;
     if (single && single.bestPhotosStoryTopic) {
       return res.json([
         {
@@ -7574,9 +8310,28 @@ async function startServer() {
   app.post('/api/documentation-list/:torId', (req: Request, res: Response) => {
     const { torId } = req.params;
     const currentUser = getCurrentUser(req);
+    const dataSnapshot = db.getData();
+    const targetTor = (dataSnapshot.tors || []).find((t) => t.id === torId);
+    if (!targetTor) {
+      return res.status(404).json({ error: 'Dokumen ToR tidak ditemukan' });
+    }
+    if (!canUserAccessTorRecord(currentUser, targetTor, dataSnapshot)) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Anda tidak memiliki hak akses untuk menyimpan dokumentasi pada ToR ini.',
+      });
+    }
     const now = new Date();
     const nowIso = now.toISOString();
     const body = req.body || {};
+
+    if (body.id) {
+      const existingById = (dataSnapshot.activityDocumentationList || []).find((d) => d.id === body.id);
+      if (existingById && existingById.torId && existingById.torId !== torId) {
+        return res.status(400).json({
+          error: 'ID dokumentasi tidak sesuai dengan ToR yang dipilih.',
+        });
+      }
+    }
 
     let savedRecord: ActivityDocumentationRecord | null = null;
 
@@ -7588,7 +8343,7 @@ async function startServer() {
       const tor = torIdx >= 0 ? draft.tors[torIdx] : undefined;
 
       const existingIdx = body.id
-        ? draft.activityDocumentationList.findIndex((d) => d.id === body.id)
+        ? draft.activityDocumentationList.findIndex((d) => d.id === body.id && d.torId === torId)
         : -1;
       const prev =
         existingIdx >= 0 ? draft.activityDocumentationList[existingIdx] : undefined;
@@ -7759,8 +8514,17 @@ async function startServer() {
 
   app.get('/api/documentations/:torId', (req: Request, res: Response) => {
     const { torId } = req.params;
+    const currentUser = getCurrentUser(req);
     const data = db.getData();
     const tor = data.tors.find((t) => t.id === torId);
+    if (!tor) {
+      return res.status(404).json({ error: 'Dokumen ToR tidak ditemukan' });
+    }
+    if (!canUserAccessTorRecord(currentUser, tor, data)) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Anda tidak memiliki hak akses untuk melihat dokumentasi ToR ini.',
+      });
+    }
     const existing =
       (data.activityDocumentationList || []).find((d) => d.torId === torId) ||
       data.activityDocumentations?.[torId] ||
@@ -7795,8 +8559,8 @@ async function startServer() {
           url: '',
         },
       ],
-      updatedById: data.currentUserId || 'user-staff-1',
-      updatedByName: tor?.picName || 'Staff WIJNA',
+      updatedById: currentUser.id,
+      updatedByName: tor?.picName || currentUser.name,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -7807,6 +8571,16 @@ async function startServer() {
   app.post('/api/documentations/:torId', (req: Request, res: Response) => {
     const { torId } = req.params;
     const currentUser = getCurrentUser(req);
+    const dataSnapshot = db.getData();
+    const targetTor = (dataSnapshot.tors || []).find((t) => t.id === torId);
+    if (!targetTor) {
+      return res.status(404).json({ error: 'Dokumen ToR tidak ditemukan' });
+    }
+    if (!canUserAccessTorRecord(currentUser, targetTor, dataSnapshot)) {
+      return res.status(403).json({
+        error: 'Akses ditolak: Anda tidak memiliki hak akses untuk menyimpan dokumentasi pada ToR ini.',
+      });
+    }
     const now = new Date().toISOString();
     const body = req.body || {};
 
@@ -7895,6 +8669,17 @@ async function startServer() {
       }
       savedRecord = nextDoc;
       syncApprovalHubData(draft);
+      draft.auditLogs.unshift({
+        id: `log-doc-upsert-${Date.now()}`,
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorRole: currentUser.roleTitle,
+        action: prev ? 'Pembaruan Dokumentasi Kegiatan' : 'Pembuatan Dokumentasi Kegiatan',
+        entityType: 'TOR',
+        entityId: torId,
+        details: `Menyimpan dokumentasi ${nextDoc.documentNumber} untuk ${nextDoc.torNumber || torId}.`,
+        timestamp: now,
+      });
     });
 
     res.json(savedRecord);

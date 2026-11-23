@@ -487,7 +487,17 @@ export interface AuditLog {
   actorName: string;
   actorRole: string;
   action: string;
-  entityType: 'TOR' | 'PROGRAM' | 'USER' | 'AUTH' | 'CASH_ADVANCE' | 'CASH_ADVANCE_SUMMARY' | 'PARTICIPANT' | 'ATTENDANCE';
+  entityType:
+    | 'TOR'
+    | 'PROGRAM'
+    | 'USER'
+    | 'AUTH'
+    | 'CASH_ADVANCE'
+    | 'CASH_ADVANCE_SUMMARY'
+    | 'PARTICIPANT'
+    | 'ATTENDANCE'
+    | 'FINANCE_SETTING'
+    | 'CASH_RECONCILIATION';
   entityId: string;
   details: string;
   timestamp: string;
@@ -1565,6 +1575,173 @@ export interface AttendanceSystemBundle {
   employeeProfileLinks?: Record<string, EmployeeProfileDocumentLink>;
   workRecapVerifications?: Record<string, WorkRecapVerificationRecord>;
   auditTrail: AttendanceAuditTrailEntry[];
+}
+
+// ============================================================================
+// PENGEMBANGAN CASH ADVANCE: NET RECONCILIATION, AUTOMATIC CASH ALLOCATION,
+// MINIMUM RECONCILIATION AMOUNT & IMPLEMENTATION SUMMARY
+// ============================================================================
+
+export type CashReconciliationAccountCategory =
+  | 'KAS_PROGRAM'
+  | 'KAS_UMUM_WIJNA'
+  | 'KAS_REKONSILIASI'
+  | 'PEMBAYARAN_PEMOHON'
+  | 'NONE';
+
+export type CashReconciliationSettlementType =
+  | 'BALANCED'
+  | 'AUTO_ALLOCATED_GENERAL_CASH'
+  | 'RETURN_TO_PROGRAM_CASH'
+  | 'AUTO_ALLOCATED_RECONCILIATION_CASH'
+  | 'PAY_TO_REQUESTER';
+
+export type CashReconciliationPaymentStatus =
+  | 'SELESAI_OTOMATIS'
+  | 'SEIMBANG'
+  | 'MENUNGGU_PENGEMBALIAN'
+  | 'SUDAH_DIKEMBALIKAN'
+  | 'MENUNGGU_PEMBAYARAN'
+  | 'SUDAH_DIBAYARKAN'
+  | 'MENUNGGU_REALISASI';
+
+export type CashReconciliationOverallStatus =
+  | 'Selesai'
+  | 'Menunggu Rekonsiliasi'
+  | 'Belum Selesai';
+
+export interface FinanceMinReconciliationProposal {
+  id: string;
+  currentAmount: number;
+  proposedAmount: number;
+  reason: string;
+  proposedById: string;
+  proposedByName: string;
+  proposedByRole: string;
+  proposedAt: string;
+  status: 'Menunggu Persetujuan Direktur' | 'Disetujui' | 'Ditolak';
+  decidedById?: string;
+  decidedByName?: string;
+  decidedByRole?: string;
+  decidedAt?: string;
+  decisionNotes?: string;
+}
+
+export interface FinanceMinReconciliationHistoryItem {
+  id: string;
+  previousAmount: number;
+  newAmount: number;
+  reason: string;
+  proposedById: string;
+  proposedByName: string;
+  proposedAt: string;
+  status: 'Disetujui' | 'Ditolak';
+  approvedById: string;
+  approvedByName: string;
+  approvedAt: string;
+  approvalNotes?: string;
+}
+
+export interface FinanceReconciliationSettings {
+  minimumReconciliationAmount: number;
+  updatedAt: string;
+  updatedByName?: string;
+  approvedByName?: string;
+  pendingProposal?: FinanceMinReconciliationProposal | null;
+  history: FinanceMinReconciliationHistoryItem[];
+}
+
+export interface CashReconciliationCorrectionEntry {
+  id: string;
+  correctedAt: string;
+  correctedById: string;
+  correctedByName: string;
+  correctedByRole: string;
+  reason: string;
+  previousRealizedAmount: number;
+  newRealizedAmount: number;
+  previousNetBalance: number;
+  newNetBalance: number;
+  previousAllocationCategory: CashReconciliationAccountCategory;
+  newAllocationCategory: CashReconciliationAccountCategory;
+  previousPaymentStatus: CashReconciliationPaymentStatus;
+  newPaymentStatus: CashReconciliationPaymentStatus;
+}
+
+export interface CashReconciliationLedgerEntry {
+  id: string;
+  cashAdvanceId: string;
+  advanceNumber: string;
+  torId: string;
+  torNumber: string;
+  programId: string;
+  programName: string;
+  sourceCashName: string;
+  activityTitle: string;
+  requesterId: string;
+  requesterName: string;
+  requestDate: string;
+  disbursedDate?: string;
+  totalAdvance: number;
+  totalRealized: number;
+  grossRemaining: number;
+  grossShortfall: number;
+  netBalance: number;
+  appliedMinimumAmount: number;
+  settlementType: CashReconciliationSettlementType;
+  allocationCategory: CashReconciliationAccountCategory;
+  allocationTargetLabel: string;
+  obligationAmount: number;
+  returnRequiredAmount: number;
+  returnCompletedAmount: number;
+  paymentRequiredAmount: number;
+  paymentCompletedAmount: number;
+  generalCashAllocatedAmount: number;
+  reconciliationCashAllocatedAmount: number;
+  paymentStatus: CashReconciliationPaymentStatus;
+  reconciliationStatus: CashReconciliationOverallStatus;
+  isSettled: boolean;
+  isLocked: boolean;
+  settledAt?: string;
+  settledById?: string;
+  settledByName?: string;
+  settlementReference?: string;
+  settlementNotes?: string;
+  correctionHistory?: CashReconciliationCorrectionEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ComputedCashReconciliation {
+  totalAdvance: number;
+  totalRealized: number;
+  grossRemaining: number;
+  grossShortfall: number;
+  netBalance: number;
+  minimumReconciliationAmount: number;
+  direction: 'POSITIVE' | 'NEGATIVE' | 'ZERO';
+  settlementType: CashReconciliationSettlementType;
+  settlementTypeLabel: string;
+  allocationCategory: CashReconciliationAccountCategory;
+  allocationTargetLabel: string;
+  obligationAmount: number;
+  obligationDirectionLabel: string;
+  returnRequiredAmount: number;
+  returnCompletedAmount: number;
+  returnOutstandingAmount: number;
+  paymentRequiredAmount: number;
+  paymentCompletedAmount: number;
+  paymentOutstandingAmount: number;
+  generalCashAllocatedAmount: number;
+  reconciliationCashAllocatedAmount: number;
+  paymentStatus: CashReconciliationPaymentStatus;
+  paymentStatusLabel: string;
+  reconciliationStatus: CashReconciliationOverallStatus;
+  requiresManualSettlement: boolean;
+  isAutoCompleted: boolean;
+  isSettled: boolean;
+  sourceCashLabel: string;
+  formulaNote: string;
 }
 
 

@@ -24,6 +24,8 @@ import { hydrateProgramBudgetDatasetsFromServer } from '../../lib/programBudgetS
 import { ApprovalBarcodeStamp } from '../common/ApprovalBarcodeStamp.js';
 import { useOrganizationSettings } from '../../lib/organizationSettings.js';
 import { useAuth } from '../../context/AuthContext.js';
+import { DEFAULT_MINIMUM_RECONCILIATION_AMOUNT } from '../../lib/cashAdvanceReconciliation.js';
+import { NetReconciliationSummaryTable } from '../finance/NetReconciliationSummaryTable.js';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -353,6 +355,26 @@ export const DownstreamStagesView: React.FC<DownstreamStagesViewProps> = ({
   const [monitoringLoaded, setMonitoringLoaded] = useState(false);
   const [systemUsers, setSystemUsers] = useState<User[]>([]);
   const [, setBudgetLookupVersion] = useState(0);
+  const [minimumReconciliationAmount, setMinimumReconciliationAmount] = useState<number>(
+    DEFAULT_MINIMUM_RECONCILIATION_AMOUNT
+  );
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getFinanceReconciliationSettings()
+      .then((res) => {
+        if (active && res?.settings && typeof res.settings.minimumReconciliationAmount === 'number') {
+          setMinimumReconciliationAmount(res.settings.minimumReconciliationAmount);
+        }
+      })
+      .catch(() => {
+        // fallback ke default
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const financeManagerUser = useMemo(
     () =>
@@ -2427,69 +2449,19 @@ export const DownstreamStagesView: React.FC<DownstreamStagesViewProps> = ({
                 >
                   2. Ringkasan Akhir (Akumulasi Laporan yang Telah Ditutup)
                 </div>
-                <table className="w-full table-fixed text-[12.5px] border-collapse border border-black">
-                  <tbody>
-                    <tr>
-                      <td className="py-1.5 px-2.5 w-[39%] border border-black text-black">
-                        Total Uang Muka yang Telah Diterima
-                      </td>
-                      <td className="py-1.5 px-3 w-[42.5%] border border-black text-right font-bold text-black">
-                        {formatAccountingCell(closedTotalAdvance)}
-                      </td>
-                      <td className="py-1.5 px-3 w-[18.5%] border border-black text-center font-bold text-black">
-                        {closedTotalAdvance > 0 ? '100%' : '0%'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 border border-black text-black">
-                        Total Realisasi Belanja yang Telah Dilaporkan
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-right font-bold text-black">
-                        {formatAccountingCell(closedTotalSpent)}
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-center font-bold text-black">
-                        {closedPercentUsed}%
-                      </td>
-                    </tr>
-                    <tr className="bg-[#EFEFEF] font-bold">
-                      <td className="py-1.5 px-2.5 border border-black text-black">
-                        SISA uang muka (telah dikembalikan ke kas)
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-right text-black">
-                        {formatAccountingCell(closedTotalRemaining)}
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-center text-black">
-                        {closedTotalAdvance > 0 && closedTotalRemaining > 0
-                          ? `${Math.round((closedTotalRemaining / closedTotalAdvance) * 100)}%`
-                          : '0%'}
-                      </td>
-                    </tr>
-                    <tr className="bg-[#EFEFEF] font-bold">
-                      <td className="py-1.5 px-2.5 border border-black text-black">
-                        MINUS (telah dibayarkan kepada pemohon)
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-right text-black">
-                        {formatAccountingCell(closedTotalShortage)}
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-center text-black">
-                        {closedTotalAdvance > 0 && closedTotalShortage > 0
-                          ? `+${Math.round((closedTotalShortage / closedTotalAdvance) * 100)}%`
-                          : '0%'}
-                      </td>
-                    </tr>
-                    <tr className="font-bold">
-                      <td className="py-1.5 px-2.5 border border-black text-black">
-                        Status Laporan yang Telah Ditutup
-                      </td>
-                      <td
-                        colSpan={2}
-                        className="py-1.5 px-3 border border-black text-center text-black font-bold"
-                      >
-                        {finalStatusText}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                <NetReconciliationSummaryTable
+                  variant="print"
+                  totalAdvance={closedTotalAdvance}
+                  totalSpent={closedTotalSpent}
+                  grossRemaining={closedTotalRemaining}
+                  grossShortfall={closedTotalShortage}
+                  minimumReconciliationAmount={minimumReconciliationAmount}
+                  programName={tor.programName}
+                  hasData={reportedAdvances.length > 0 && closedTotalAdvance > 0}
+                  emptyStatusMessage={finalStatusText}
+                  advanceLabel="Total Uang Muka yang Telah Diterima"
+                  spentLabel="Total Realisasi Belanja yang Telah Dilaporkan"
+                />
 
                 <div className="grid grid-cols-1 sm:grid-cols-12 pt-1 text-[12px] italic text-black">
                   <div className="sm:col-span-5 pr-2">Cek uang muka form vs laporan</div>
@@ -3065,69 +3037,19 @@ export const DownstreamStagesView: React.FC<DownstreamStagesViewProps> = ({
               )}
 
               <div className="w-full overflow-hidden">
-                <table className="w-full table-fixed text-xs border-collapse">
-                  <tbody>
-                    <tr>
-                      <td className="py-1.5 px-2.5 w-[39%] border border-black text-black font-normal bg-white">
-                        Total Uang Muka yang Telah Diterima
-                      </td>
-                      <td className="py-1.5 px-3 w-[42.5%] border border-black text-right font-mono text-black bg-white">
-                        {formatAccountingCell(closedTotalAdvance)}
-                      </td>
-                      <td className="py-1.5 px-3 w-[18.5%] border border-black text-center font-mono font-semibold text-slate-700 bg-white">
-                        {closedTotalAdvance > 0 ? '100%' : '0%'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-2.5 border border-black text-black font-normal bg-white">
-                        Total Realisasi Belanja yang Telah Dilaporkan
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-right font-mono text-black bg-white">
-                        {formatAccountingCell(closedTotalSpent)}
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-center font-mono font-bold text-[#1E3A8A] bg-white">
-                        {closedPercentUsed}%
-                      </td>
-                    </tr>
-                    <tr className="bg-[#D9E1F2] font-bold">
-                      <td className="py-1.5 px-2.5 border border-black text-black">
-                        SISA uang muka (telah dikembalikan ke kas)
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-right font-mono text-emerald-900">
-                        {formatAccountingCell(closedTotalRemaining)}
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-center font-mono text-emerald-900">
-                        {closedTotalAdvance > 0 && closedTotalRemaining > 0
-                          ? `${Math.round((closedTotalRemaining / closedTotalAdvance) * 100)}%`
-                          : '0%'}
-                      </td>
-                    </tr>
-                    <tr className="bg-[#D9E1F2] font-bold">
-                      <td className="py-1.5 px-2.5 border border-black text-black">
-                        MINUS (telah dibayarkan kepada pemohon)
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-right font-mono text-rose-800">
-                        {formatAccountingCell(closedTotalShortage)}
-                      </td>
-                      <td className="py-1.5 px-3 border border-black text-center font-mono text-rose-800">
-                        {closedTotalAdvance > 0 && closedTotalShortage > 0
-                          ? `+${Math.round((closedTotalShortage / closedTotalAdvance) * 100)}%`
-                          : '0%'}
-                      </td>
-                    </tr>
-                    <tr className="font-bold bg-white">
-                      <td className="py-1.5 px-2.5 border border-black text-black">
-                        Status Laporan yang Telah Ditutup
-                      </td>
-                      <td
-                        colSpan={2}
-                        className="py-1.5 px-3 border border-black text-center text-black font-bold"
-                      >
-                        {finalStatusText}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                <NetReconciliationSummaryTable
+                  variant="screen"
+                  totalAdvance={closedTotalAdvance}
+                  totalSpent={closedTotalSpent}
+                  grossRemaining={closedTotalRemaining}
+                  grossShortfall={closedTotalShortage}
+                  minimumReconciliationAmount={minimumReconciliationAmount}
+                  programName={tor.programName}
+                  hasData={reportedAdvances.length > 0 && closedTotalAdvance > 0}
+                  emptyStatusMessage={finalStatusText}
+                  advanceLabel="Total Uang Muka yang Telah Diterima"
+                  spentLabel="Total Realisasi Belanja yang Telah Dilaporkan"
+                />
               </div>
 
               {/* Cek uang muka form vs laporan */}

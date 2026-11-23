@@ -2172,6 +2172,10 @@ export async function loadDatabaseFromMysql(
     participantDatabase,
     attendanceSystem,
     organizationSettings: kvMap['organizationSettings'] || undefined,
+    financeReconciliationSettings: kvMap['financeReconciliationSettings'] || undefined,
+    cashReconciliationLedger: Array.isArray(kvMap['cashReconciliationLedger'])
+      ? kvMap['cashReconciliationLedger']
+      : [],
     cleanResetPrj3581V1:
       kvMap['cleanResetPrj3581V1'] !== undefined
         ? Boolean(kvMap['cleanResetPrj3581V1'])
@@ -3180,6 +3184,12 @@ function extractKvSnapshot(data: DatabaseSchema): Record<string, any> {
   };
   if (data.organizationSettings !== undefined) {
     kvEntries.organizationSettings = data.organizationSettings;
+  }
+  if (data.financeReconciliationSettings !== undefined) {
+    kvEntries.financeReconciliationSettings = data.financeReconciliationSettings;
+  }
+  if (data.cashReconciliationLedger !== undefined) {
+    kvEntries.cashReconciliationLedger = data.cashReconciliationLedger;
   }
   return kvEntries;
 }

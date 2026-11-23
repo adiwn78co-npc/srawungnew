@@ -1078,6 +1078,71 @@ export const api = {
       }
     ),
 
+  // Finance Reconciliation Settings & Implementation Cash Advance Summary
+  getFinanceReconciliationSettings: () =>
+    request<{ settings: import('../types').FinanceReconciliationSettings }>(
+      '/api/finance/reconciliation-settings'
+    ),
+  proposeMinimumReconciliationAmount: (payload: { proposedAmount: number; reason: string }) =>
+    request<{
+      message: string;
+      settings: import('../types').FinanceReconciliationSettings;
+    }>('/api/finance/reconciliation-settings/propose', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  decideMinimumReconciliationAmount: (payload: {
+    decision: 'approve' | 'reject';
+    notes?: string;
+  }) =>
+    request<{
+      message: string;
+      settings: import('../types').FinanceReconciliationSettings;
+    }>('/api/finance/reconciliation-settings/decide', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getFinanceImplementationSummary: () =>
+    request<{
+      settings: import('../types').FinanceReconciliationSettings;
+      ledgerEntries: import('../types').CashReconciliationLedgerEntry[];
+      cashAdvances: import('../types').CashAdvanceRecord[];
+      programs: import('../types').Program[];
+      tors: import('../types').Tor[];
+      cashAdvanceSummaries: Record<string, any>;
+      auditLogs: AuditLog[];
+    }>('/api/finance/implementation-summary'),
+  settleCashReconciliation: (
+    cashAdvanceId: string,
+    payload: {
+      settlementReference?: string;
+      settlementNotes?: string;
+      settledDate?: string;
+    }
+  ) =>
+    request<{
+      message: string;
+      entry: import('../types').CashReconciliationLedgerEntry;
+    }>(`/api/finance/reconciliation-ledger/${encodeURIComponent(cashAdvanceId)}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  correctCashReconciliation: (
+    cashAdvanceId: string,
+    payload: {
+      newRealizedAmount: number;
+      reason: string;
+      resetSettlementStatus?: boolean;
+    }
+  ) =>
+    request<{
+      message: string;
+      entry: import('../types').CashReconciliationLedgerEntry;
+    }>(`/api/finance/reconciliation-ledger/${encodeURIComponent(cashAdvanceId)}/correct`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // Stats & Audit
   getStats: () => request<DashboardStats>('/api/stats'),
   getAuditLogs: () => request<AuditLog[]>('/api/audit-logs'),

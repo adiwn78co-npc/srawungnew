@@ -22,7 +22,10 @@ import type {
   ApprovalNotificationItem,
   MasterParticipantRecord,
   AttendanceSystemBundle,
+  FinanceReconciliationSettings,
+  CashReconciliationLedgerEntry,
 } from '../types/index.ts';
+import { createDefaultFinanceReconciliationSettings } from '../lib/cashAdvanceReconciliation.ts';
 import {
   backfillHybridTablesFromKvStore,
   checkMysqlWritePrivileges,
@@ -77,6 +80,8 @@ export interface DatabaseSchema {
   participantDatabase?: MasterParticipantRecord[];
   attendanceSystem?: AttendanceSystemBundle;
   organizationSettings?: Record<string, any>;
+  financeReconciliationSettings?: FinanceReconciliationSettings;
+  cashReconciliationLedger?: CashReconciliationLedgerEntry[];
   cleanResetPrj3581V1?: boolean;
   cleanResetPrj3581V2?: boolean;
 }
@@ -283,6 +288,8 @@ function createDefaultSeed(): DatabaseSchema {
     approvalNotifications: [],
     programBudgets: {},
     participantDatabase: [],
+    financeReconciliationSettings: createDefaultFinanceReconciliationSettings(),
+    cashReconciliationLedger: [],
     cleanResetPrj3581V1: true,
     cleanResetPrj3581V2: true,
   };
@@ -314,6 +321,8 @@ function createEmptyDatabaseState(): DatabaseSchema {
     approvalNotifications: [],
     programBudgets: {},
     participantDatabase: [],
+    financeReconciliationSettings: createDefaultFinanceReconciliationSettings(),
+    cashReconciliationLedger: [],
     cleanResetPrj3581V1: true,
     cleanResetPrj3581V2: true,
   };
@@ -875,6 +884,23 @@ function normalizeSchema(
   }
   if (!parsed.programBudgets || typeof parsed.programBudgets !== 'object') {
     parsed.programBudgets = {};
+  }
+  if (
+    !parsed.financeReconciliationSettings ||
+    typeof parsed.financeReconciliationSettings !== 'object' ||
+    typeof parsed.financeReconciliationSettings.minimumReconciliationAmount !== 'number'
+  ) {
+    parsed.financeReconciliationSettings = createDefaultFinanceReconciliationSettings();
+  } else {
+    if (!Array.isArray(parsed.financeReconciliationSettings.history)) {
+      parsed.financeReconciliationSettings.history = [];
+    }
+    if (parsed.financeReconciliationSettings.pendingProposal === undefined) {
+      parsed.financeReconciliationSettings.pendingProposal = null;
+    }
+  }
+  if (!Array.isArray(parsed.cashReconciliationLedger)) {
+    parsed.cashReconciliationLedger = [];
   }
 
   return parsed;

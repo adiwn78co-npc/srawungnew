@@ -34,6 +34,8 @@ import {
 } from '../../lib/masterBudgetStorage.js';
 import { hydrateProgramBudgetDatasetsFromServer } from '../../lib/programBudgetStorage.js';
 import { ApprovalBarcodeStamp } from '../common/ApprovalBarcodeStamp.js';
+import { DEFAULT_MINIMUM_RECONCILIATION_AMOUNT } from '../../lib/cashAdvanceReconciliation.js';
+import { NetReconciliationSummaryTable } from './NetReconciliationSummaryTable.js';
 
 interface SummaryRowState {
   id: string;
@@ -118,6 +120,26 @@ export const CashAdvanceSummaryStage: React.FC<CashAdvanceSummaryStageProps> = (
   const [isClosingReport, setIsClosingReport] = useState<boolean>(false);
   const [isCloseModalPreviewMode, setIsCloseModalPreviewMode] = useState<boolean>(false);
   const [isDownloadingClosePdf, setIsDownloadingClosePdf] = useState<boolean>(false);
+  const [minimumReconciliationAmount, setMinimumReconciliationAmount] = useState<number>(
+    DEFAULT_MINIMUM_RECONCILIATION_AMOUNT
+  );
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getFinanceReconciliationSettings()
+      .then((res) => {
+        if (active && res?.settings && typeof res.settings.minimumReconciliationAmount === 'number') {
+          setMinimumReconciliationAmount(res.settings.minimumReconciliationAmount);
+        }
+      })
+      .catch(() => {
+        // fallback ke standar default
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const closeReportPrintRef = useRef<HTMLDivElement | null>(null);
   const [summaryMeta, setSummaryMeta] = useState<Record<string, any>>({});
   const [isApprovingStage, setIsApprovingStage] = useState<boolean>(false);
@@ -1261,89 +1283,50 @@ export const CashAdvanceSummaryStage: React.FC<CashAdvanceSummaryStageProps> = (
                       >
                         3. Ringkasan Akhir &amp; Bukti Pelaporan Expensify (Final Settlement Summary)
                       </div>
-                      <table className="w-full text-left border-collapse border border-black text-[13px]">
-                        <tbody>
-                          <tr>
-                            <td className="py-1.5 px-2.5 w-[45%] border border-black">
-                              Total Uang Muka Diterima
-                            </td>
-                            <td className="py-1.5 px-3 w-[35%] border border-black text-right font-bold">
-                              {formatAccountingCell(modalTotalAdvance)}
-                            </td>
-                            <td className="py-1.5 px-3 w-[20%] border border-black text-center font-bold">
-                              100%
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="py-1.5 px-2.5 border border-black">
-                              Total Realisasi Belanja
-                            </td>
-                            <td className="py-1.5 px-3 border border-black text-right font-bold">
-                              {formatAccountingCell(modalTotalSpent)}
-                            </td>
-                            <td className="py-1.5 px-3 border border-black text-center font-bold">
-                              {modalPercentUsed}%
-                            </td>
-                          </tr>
-                          <tr className="bg-[#EFEFEF] font-bold">
-                            <td className="py-1.5 px-2.5 border border-black">
-                              SISA uang muka (dikembalikan ke kas)
-                            </td>
-                            <td className="py-1.5 px-3 border border-black text-right">
-                              {formatAccountingCell(modalTotalRemaining)}
-                            </td>
-                            <td className="py-1.5 px-3 border border-black text-center">
-                              {modalTotalRemaining > 0 ? `${modalRemainingPct}%` : '0%'}
-                            </td>
-                          </tr>
-                          <tr className="bg-[#EFEFEF] font-bold">
-                            <td className="py-1.5 px-2.5 border border-black">
-                              KEKURANGAN (dibayarkan kepada pemohon)
-                            </td>
-                            <td className="py-1.5 px-3 border border-black text-right">
-                              {formatAccountingCell(modalTotalShortage)}
-                            </td>
-                            <td className="py-1.5 px-3 border border-black text-center">
-                              {modalTotalShortage > 0 ? `+${modalShortagePct}%` : '0%'}
-                            </td>
-                          </tr>
-                          <tr className="font-bold">
-                            <td className="py-1.5 px-2.5 border border-black">Status Rekonsiliasi</td>
-                            <td colSpan={2} className="py-1.5 px-3 border border-black text-center">
-                              {modalStatusText}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="py-1.5 px-2.5 border border-black font-bold">
-                              Lampiran Link PDF Expensify
-                            </td>
-                            <td colSpan={2} className="py-1.5 px-3 border border-black break-all">
-                              {expensifyLinkInput.trim() ? (
-                                <a
-                                  href={expensifyLinkInput.trim()}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="underline text-blue-900 font-bold"
-                                >
-                                  {expensifyLinkInput.trim()}
-                                </a>
-                              ) : (
-                                <span className="italic">Belum dilampirkan</span>
-                              )}
-                            </td>
-                          </tr>
-                          {closeNotesInput.trim() && (
+                      <NetReconciliationSummaryTable
+                        variant="print"
+                        totalAdvance={modalTotalAdvance}
+                        totalSpent={modalTotalSpent}
+                        grossRemaining={modalTotalRemaining}
+                        grossShortfall={modalTotalShortage}
+                        minimumReconciliationAmount={minimumReconciliationAmount}
+                        programName={closingCa.programName || tor.programName}
+                        hasData={modalTotalAdvance > 0}
+                        emptyStatusMessage="Belum ada uang muka diisi"
+                        extraRows={
+                          <>
                             <tr>
                               <td className="py-1.5 px-2.5 border border-black font-bold">
-                                Catatan Penutupan Laporan
+                                Lampiran Link PDF Expensify
                               </td>
-                              <td colSpan={2} className="py-1.5 px-3 border border-black">
-                                {closeNotesInput.trim()}
+                              <td colSpan={2} className="py-1.5 px-3 border border-black break-all">
+                                {expensifyLinkInput.trim() ? (
+                                  <a
+                                    href={expensifyLinkInput.trim()}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="underline text-blue-900 font-bold"
+                                  >
+                                    {expensifyLinkInput.trim()}
+                                  </a>
+                                ) : (
+                                  <span className="italic">Belum dilampirkan</span>
+                                )}
                               </td>
                             </tr>
-                          )}
-                        </tbody>
-                      </table>
+                            {closeNotesInput.trim() && (
+                              <tr>
+                                <td className="py-1.5 px-2.5 border border-black font-bold">
+                                  Catatan Penutupan Laporan
+                                </td>
+                                <td colSpan={2} className="py-1.5 px-3 border border-black">
+                                  {closeNotesInput.trim()}
+                                </td>
+                              </tr>
+                            )}
+                          </>
+                        }
+                      />
                       <div className="pt-1 text-[12px] italic text-black">
                         Cek uang muka form vs laporan: OK – seluruh uang muka pada Form Permintaan Dana &amp; Form Tambahan sudah tercakup di laporan.
                       </div>
@@ -1688,65 +1671,17 @@ export const CashAdvanceSummaryStage: React.FC<CashAdvanceSummaryStageProps> = (
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full text-xs border-collapse">
-                      <tbody>
-                        <tr>
-                          <td className="py-1.5 px-2.5 w-72 border border-black text-black font-normal bg-white">
-                            Total Uang Muka Diterima
-                          </td>
-                          <td className="py-1.5 px-3 w-56 border border-black text-right font-mono text-black bg-white">
-                            {formatAccountingCell(modalTotalAdvance)}
-                          </td>
-                          <td className="py-1.5 px-3 w-28 border border-black text-center font-mono font-semibold text-slate-700 bg-white">
-                            100%
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-1.5 px-2.5 border border-black text-black font-normal bg-white">
-                            Total Realisasi Belanja
-                          </td>
-                          <td className="py-1.5 px-3 border border-black text-right font-mono text-black bg-white">
-                            {formatAccountingCell(modalTotalSpent)}
-                          </td>
-                          <td className="py-1.5 px-3 border border-black text-center font-mono font-bold text-[#1E3A8A] bg-white">
-                            {modalPercentUsed}%
-                          </td>
-                        </tr>
-                        <tr className="bg-[#D9E1F2] font-bold">
-                          <td className="py-1.5 px-2.5 border border-black text-black">
-                            SISA uang muka (dikembalikan ke kas)
-                          </td>
-                          <td className="py-1.5 px-3 border border-black text-right font-mono text-emerald-900">
-                            {formatAccountingCell(modalTotalRemaining)}
-                          </td>
-                          <td className="py-1.5 px-3 border border-black text-center font-mono text-emerald-900">
-                            {modalTotalRemaining > 0 ? `${modalRemainingPct}%` : '0%'}
-                          </td>
-                        </tr>
-                        <tr className="bg-[#D9E1F2] font-bold">
-                          <td className="py-1.5 px-2.5 border border-black text-black">
-                            KEKURANGAN (dibayarkan kepada pemohon)
-                          </td>
-                          <td className="py-1.5 px-3 border border-black text-right font-mono text-rose-800">
-                            {formatAccountingCell(modalTotalShortage)}
-                          </td>
-                          <td className="py-1.5 px-3 border border-black text-center font-mono text-rose-800">
-                            {modalTotalShortage > 0 ? `+${modalShortagePct}%` : '0%'}
-                          </td>
-                        </tr>
-                        <tr className="font-bold bg-white">
-                          <td className="py-1.5 px-2.5 border border-black text-black">
-                            Status
-                          </td>
-                          <td
-                            colSpan={2}
-                            className="py-1.5 px-3 border border-black text-center text-black font-bold"
-                          >
-                            {modalStatusText}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
+                    <NetReconciliationSummaryTable
+                      variant="screen"
+                      totalAdvance={modalTotalAdvance}
+                      totalSpent={modalTotalSpent}
+                      grossRemaining={modalTotalRemaining}
+                      grossShortfall={modalTotalShortage}
+                      minimumReconciliationAmount={minimumReconciliationAmount}
+                      programName={closingCa.programName || tor.programName}
+                      hasData={modalTotalAdvance > 0}
+                      emptyStatusMessage="Belum ada uang muka diisi"
+                    />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-12 pt-1 text-[11px] italic text-black">
@@ -2531,69 +2466,19 @@ export const CashAdvanceSummaryStage: React.FC<CashAdvanceSummaryStageProps> = (
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full table-fixed text-xs border-collapse">
-                    <tbody>
-                      <tr>
-                        <td className="py-1.5 px-2.5 w-[39%] border border-black text-black font-normal bg-white">
-                          Total Uang Muka yang Telah Diterima
-                        </td>
-                        <td className="py-1.5 px-3 w-[42.5%] border border-black text-right font-mono text-black bg-white">
-                          {formatAccountingCell(closedTotalAdvance)}
-                        </td>
-                        <td className="py-1.5 px-3 w-[18.5%] border border-black text-center font-mono font-semibold text-slate-700 bg-white">
-                          {closedTotalAdvance > 0 ? '100%' : '0%'}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-1.5 px-2.5 border border-black text-black font-normal bg-white">
-                          Total Realisasi Belanja yang Telah Dilaporkan
-                        </td>
-                        <td className="py-1.5 px-3 border border-black text-right font-mono text-black bg-white">
-                          {formatAccountingCell(closedTotalSpent)}
-                        </td>
-                        <td className="py-1.5 px-3 border border-black text-center font-mono font-bold text-[#1E3A8A] bg-white">
-                          {closedPercentUsed}%
-                        </td>
-                      </tr>
-                      <tr className="bg-[#D9E1F2] font-bold">
-                        <td className="py-1.5 px-2.5 border border-black text-black">
-                          SISA uang muka (telah dikembalikan ke kas)
-                        </td>
-                        <td className="py-1.5 px-3 border border-black text-right font-mono text-emerald-900">
-                          {formatAccountingCell(closedTotalRemaining)}
-                        </td>
-                        <td className="py-1.5 px-3 border border-black text-center font-mono text-emerald-900">
-                          {closedTotalAdvance > 0 && closedTotalRemaining > 0
-                            ? `${Math.round((closedTotalRemaining / closedTotalAdvance) * 100)}%`
-                            : '0%'}
-                        </td>
-                      </tr>
-                      <tr className="bg-[#D9E1F2] font-bold">
-                        <td className="py-1.5 px-2.5 border border-black text-black">
-                          MINUS (telah dibayarkan kepada pemohon)
-                        </td>
-                        <td className="py-1.5 px-3 border border-black text-right font-mono text-rose-800">
-                          {formatAccountingCell(closedTotalShortage)}
-                        </td>
-                        <td className="py-1.5 px-3 border border-black text-center font-mono text-rose-800">
-                          {closedTotalAdvance > 0 && closedTotalShortage > 0
-                            ? `+${Math.round((closedTotalShortage / closedTotalAdvance) * 100)}%`
-                            : '0%'}
-                        </td>
-                      </tr>
-                      <tr className="font-bold bg-white">
-                        <td className="py-1.5 px-2.5 border border-black text-black">
-                          Status Laporan yang Telah Ditutup
-                        </td>
-                        <td
-                          colSpan={2}
-                          className="py-1.5 px-3 border border-black text-center text-black font-bold"
-                        >
-                          {finalStatusText}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                  <NetReconciliationSummaryTable
+                    variant="screen"
+                    totalAdvance={closedTotalAdvance}
+                    totalSpent={closedTotalSpent}
+                    grossRemaining={closedTotalRemaining}
+                    grossShortfall={closedTotalShortage}
+                    minimumReconciliationAmount={minimumReconciliationAmount}
+                    programName={tor.programName}
+                    hasData={closedRows.length > 0 && closedTotalAdvance > 0}
+                    emptyStatusMessage="Belum ada laporan Cash Advance yang telah ditutup"
+                    advanceLabel="Total Uang Muka yang Telah Diterima"
+                    spentLabel="Total Realisasi Belanja yang Telah Dilaporkan"
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-12 pt-1 text-xs italic text-black">
