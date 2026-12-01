@@ -11833,7 +11833,13 @@ async function startServer() {
   app.delete('/api/attendance-system/flextime/:id', (req: Request, res: Response) => {
     const currentUser = getCurrentUser(req);
     const { id } = req.params;
+    const deleteReason = String(
+      req.body?.reason ?? req.query?.reason ?? ''
+    )
+      .trim()
+      .slice(0, 500);
     let errMsg: string | null = null;
+    let removedFlextime: FlextimeAssignment | null = null;
     db.update((draft) => {
       const sys = ensureAttendanceSystemInitialized(draft);
       const target = sys.flextimeAssignments.find((f) => f.id === id);
@@ -11845,20 +11851,37 @@ async function startServer() {
         errMsg = 'Hanya Direktur, Finance/HR, atau pengaju (saat masih Pending/Returned) yang dapat menghapus pengaturan Flextime.';
         return;
       }
+      removedFlextime = target;
       sys.flextimeAssignments = sys.flextimeAssignments.filter((f) => f.id !== id);
+      const isDirectorAction =
+        currentUser.role === 'director' || currentUser.role === 'system_admin';
+      const dateLabel =
+        target.startDate === target.endDate
+          ? target.startDate
+          : `${target.startDate} s/d ${target.endDate}`;
       appendAttendanceAudit(
         draft,
         currentUser,
         'FLEXTIME',
-        'Penghapusan Periode Flextime',
-        `${currentUser.name} (${currentUser.roleTitle}) menghapus pengaturan Flextime milik ${target.userName} (${target.startDate} s/d ${target.endDate}).`,
+        isDirectorAction
+          ? 'Penghapusan Jadwal Flextime Kalender oleh Direktur'
+          : 'Penghapusan Periode Flextime',
+        `${currentUser.name} (${currentUser.roleTitle}) menghapus pengaturan Flextime milik ${target.userName} (${dateLabel}, pengaturan: ${target.scheduleArrangement}, status sebelumnya: ${target.status || (target.isActive ? 'Approved' : 'Pending')}).${
+          deleteReason ? ` Catatan: ${deleteReason}` : ''
+        }`,
         target.userName
       );
     });
     if (errMsg) {
       return res.status(403).json({ error: errMsg });
     }
-    res.json({ bundle: db.getData().attendanceSystem });
+    if (!removedFlextime) {
+      return res.status(404).json({ error: 'Data pengaturan Flextime tidak ditemukan.' });
+    }
+    res.json({
+      bundle: buildAttendanceBundleForUser(currentUser),
+      message: `Jadwal Flextime ${(removedFlextime as FlextimeAssignment).userName} berhasil dihapus dari kalender & database serta terekam di Audit Trail.`,
+    });
   });
 
   // 6. KATEGORI CUTI & IZIN (DIKELOLA OLEH HR) + PENGAJUAN & KEPUTUSAN MANUAL DIRECTOR
@@ -12758,6 +12781,116 @@ async function startServer() {
     res.json({ bundle: db.getData().attendanceSystem });
   });
 
+  // 7B. PENGHAPUSAN JADWAL WFA DARI KALENDER OLEH DIREKTUR (TEREKAM PERMANEN DI AUDIT TRAIL)
+  app.delete('/api/attendance-system/wfa/:id', (req: Request, res: Response) => {
+    const currentUser = getCurrentUser(req);
+    if (currentUser.role !== 'director' && currentUser.role !== 'system_admin') {
+      return res.status(403).json({
+        error:
+          'Akses ditolak: Hanya Direktur yang berwenang menghapus jadwal WFA dari kalender.',
+      });
+    }
+
+    const { id } = req.params;
+    const deleteReason = String(
+      req.body?.reason ?? req.query?.reason ?? ''
+    )
+      .trim()
+      .slice(0, 500);
+    const nowIso = new Date().toISOString();
+
+    let removedWfa: WfaRequestRecord | null = null;
+
+    db.update((draft) => {
+      const sys = ensureAttendanceSystemInitialized(draft);
+      const idx = sys.wfaRequests.findIndex((w) => w.id === id);
+      if (idx === -1) return;
+
+      const target = sys.wfaRequests[idx];
+      removedWfa = target;
+      sys.wfaRequests.splice(idx, 1);
+
+      const sDate = target.startDate || target.date;
+      const eDate = target.endDate || sDate;
+      const targetDatesSet = new Set<string>(enumerateDatesBetween(sDate, eDate, true));
+      const affectedUserIds = new Set<string>([
+        target.userId,
+        ...(Array.isArray(target.invitedUserIds) ? target.invitedUserIds : []),
+      ]);
+
+      // Hitung tanggal-tanggal yang masih dicakup oleh WFA aktif lain untuk peserta terkait
+      const otherActiveWfaUserDates = new Set<string>();
+      for (const other of sys.wfaRequests) {
+        const otherWf =
+          other.workflowType ||
+          resolveAttendanceWorkflowType(other.userId, undefined, other.userRoleTitle);
+        if (!isAttendanceArrangementActiveOnCalendar(other.status, otherWf)) continue;
+        const oStart = other.startDate || other.date;
+        const oEnd = other.endDate || oStart;
+        const oParticipants = [
+          other.userId,
+          ...(Array.isArray(other.invitedUserIds) ? other.invitedUserIds : []),
+        ];
+        for (const d of enumerateDatesBetween(oStart, oEnd, true)) {
+          for (const uid of oParticipants) {
+            otherActiveWfaUserDates.add(`${uid}__${d}`);
+          }
+        }
+      }
+
+      // Bersihkan sinkronisasi catatan WFA di sys.records (MySQL attendance_records)
+      const nextRecords: DailyAttendanceTimesheetRecord[] = [];
+      for (const rec of sys.records || []) {
+        const isDirectMatch = rec.wfaRequestId === target.id;
+        const isLegacyDateMatch =
+          affectedUserIds.has(rec.userId) &&
+          rec.recordType === 'WFA' &&
+          !rec.wfaRequestId &&
+          targetDatesSet.has(rec.date) &&
+          !otherActiveWfaUserDates.has(`${rec.userId}__${rec.date}`);
+
+        if (isDirectMatch || isLegacyDateMatch) {
+          if (rec.clockInTime) {
+            nextRecords.push({
+              ...rec,
+              recordType: 'ATTENDANCE',
+              wfaRequestId: undefined,
+              updatedAt: nowIso,
+            });
+          }
+          continue;
+        }
+        nextRecords.push(rec);
+      }
+      sys.records = nextRecords;
+
+      const dateLabel = sDate === eDate ? sDate : `${sDate} s/d ${eDate}`;
+      const invitedSuffix =
+        Array.isArray(target.invitedUserNames) && target.invitedUserNames.length > 0
+          ? ` (termasuk staf diajak: ${target.invitedUserNames.join(', ')})`
+          : '';
+      appendAttendanceAudit(
+        draft,
+        currentUser,
+        'WFA',
+        'Penghapusan Jadwal WFA Kalender oleh Direktur',
+        `Direktur (${currentUser.name}) menghapus jadwal WFA milik ${target.userName}${invitedSuffix} tanggal ${dateLabel} (status sebelumnya: ${target.status}, rencana: "${target.reasonAndPlan || '-'}").${
+          deleteReason ? ` Catatan Direktur: ${deleteReason}` : ''
+        }`,
+        target.userName
+      );
+    });
+
+    if (!removedWfa) {
+      return res.status(404).json({ error: 'Data jadwal WFA tidak ditemukan.' });
+    }
+
+    res.json({
+      bundle: buildAttendanceBundleForUser(currentUser),
+      message: `Jadwal WFA ${(removedWfa as WfaRequestRecord).userName} berhasil dihapus dari kalender & database serta terekam di Audit Trail.`,
+    });
+  });
+
   // 8. HARI LIBUR BERSAMA — WORKFLOW BERDASARKAN PERAN
   app.post('/api/attendance-system/holiday-requests', (req: Request, res: Response) => {
     const currentUser = getCurrentUser(req);
@@ -12964,6 +13097,107 @@ async function startServer() {
     });
 
     res.json({ bundle: db.getData().attendanceSystem });
+  });
+
+  // 8B. PENGHAPUSAN HARI LIBUR BERSAMA / NASIONAL DARI KALENDER OLEH DIREKTUR (TEREKAM PERMANEN DI AUDIT TRAIL)
+  app.delete('/api/attendance-system/holiday-requests/:id', (req: Request, res: Response) => {
+    const currentUser = getCurrentUser(req);
+    if (currentUser.role !== 'director' && currentUser.role !== 'system_admin') {
+      return res.status(403).json({
+        error:
+          'Akses ditolak: Hanya Direktur yang berwenang menghapus jadwal Hari Libur dari kalender.',
+      });
+    }
+
+    const { id } = req.params;
+    const deleteReason = String(
+      req.body?.reason ?? req.query?.reason ?? ''
+    )
+      .trim()
+      .slice(0, 500);
+    const nowIso = new Date().toISOString();
+
+    let removedHoliday: HolidayRequestRecord | null = null;
+
+    db.update((draft) => {
+      const sys = ensureAttendanceSystemInitialized(draft);
+      if (!Array.isArray(sys.holidayRequests)) {
+        sys.holidayRequests = [];
+      }
+      const idx = sys.holidayRequests.findIndex((h) => h.id === id);
+      if (idx === -1) return;
+
+      const target = sys.holidayRequests[idx];
+      removedHoliday = target;
+      sys.holidayRequests.splice(idx, 1);
+
+      const sDate = target.startDate;
+      const eDate = target.endDate || sDate;
+      const targetDatesSet = new Set<string>(enumerateDatesBetween(sDate, eDate, true));
+
+      // Hitung tanggal-tanggal yang masih dicakup oleh Hari Libur aktif lain
+      const otherActiveHolidayDates = new Set<string>();
+      for (const other of sys.holidayRequests) {
+        const otherWf =
+          other.workflowType ||
+          resolveAttendanceWorkflowType(other.userId, undefined, other.userRoleTitle);
+        if (!isAttendanceArrangementActiveOnCalendar(other.status, otherWf)) continue;
+        for (const d of enumerateDatesBetween(other.startDate, other.endDate || other.startDate, true)) {
+          otherActiveHolidayDates.add(d);
+        }
+      }
+
+      // Bersihkan sinkronisasi catatan Hari Libur di sys.records (MySQL attendance_records)
+      const nextRecords: DailyAttendanceTimesheetRecord[] = [];
+      for (const rec of sys.records || []) {
+        const isDirectMatch = rec.holidayRequestId === target.id;
+        const isLegacyDateMatch =
+          rec.recordType === 'HOLIDAY' &&
+          !rec.holidayRequestId &&
+          targetDatesSet.has(rec.date) &&
+          !otherActiveHolidayDates.has(rec.date);
+
+        if (isDirectMatch || isLegacyDateMatch) {
+          if (rec.clockInTime) {
+            nextRecords.push({
+              ...rec,
+              recordType: 'ATTENDANCE',
+              holidayRequestId: undefined,
+              holidayTitle: undefined,
+              updatedAt: nowIso,
+            });
+          }
+          continue;
+        }
+        nextRecords.push(rec);
+      }
+      sys.records = nextRecords;
+
+      const dateLabel = sDate === eDate ? sDate : `${sDate} s/d ${eDate}`;
+      const cleanTitle = (target.title || 'Hari Libur Bersama').replace(
+        /Personal Holiday/gi,
+        'Hari Libur Bersama'
+      );
+      appendAttendanceAudit(
+        draft,
+        currentUser,
+        'HOLIDAY',
+        'Penghapusan Hari Libur Kalender oleh Direktur',
+        `Direktur (${currentUser.name}) menghapus jadwal kalender "${cleanTitle}" (${dateLabel}, ${target.totalDays || 1} hari kerja, status sebelumnya: ${target.status}, keterangan: "${target.reason || '-'}").${
+          deleteReason ? ` Catatan Direktur: ${deleteReason}` : ''
+        }`,
+        'Seluruh Tim WIJNA'
+      );
+    });
+
+    if (!removedHoliday) {
+      return res.status(404).json({ error: 'Data Hari Libur Bersama tidak ditemukan.' });
+    }
+
+    res.json({
+      bundle: buildAttendanceBundleForUser(currentUser),
+      message: `Jadwal "${(removedHoliday as HolidayRequestRecord).title.replace(/Personal Holiday/gi, 'Hari Libur Bersama')}" berhasil dihapus dari kalender & database serta terekam di Audit Trail.`,
+    });
   });
 
   // 9. RIWAYAT MULTI PELATIHAN KARYAWAN — INPUT MANUAL OLEH HR & DISETUJUI OLEH DIRECTOR

@@ -875,11 +875,12 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
-  deleteFlextimeAssignment: (id: string) =>
-    request<{ bundle: AttendanceSystemBundle }>(
+  deleteFlextimeAssignment: (id: string, payload?: { reason?: string }) =>
+    request<{ bundle: AttendanceSystemBundle; message?: string }>(
       `/api/attendance-system/flextime/${encodeURIComponent(id)}`,
       {
         method: 'DELETE',
+        body: JSON.stringify(payload || {}),
       }
     ),
   saveLeaveCategoryPolicy: (payload: {
@@ -974,6 +975,14 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+  deleteWfaRequest: (id: string, payload?: { reason?: string }) =>
+    request<{ bundle: AttendanceSystemBundle; message?: string }>(
+      `/api/attendance-system/wfa/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
   submitHolidayRequest: (payload: {
     userId?: string;
     title: string;
@@ -1000,6 +1009,14 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify(payload),
+      }
+    ),
+  deleteHolidayRequest: (id: string, payload?: { reason?: string }) =>
+    request<{ bundle: AttendanceSystemBundle; message?: string }>(
+      `/api/attendance-system/holiday-requests/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify(payload || {}),
       }
     ),
   saveEmployeeTraining: (payload: {

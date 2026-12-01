@@ -910,6 +910,8 @@ export const InteractiveTeamCalendar: React.FC<InteractiveTeamCalendarProps> = (
   const openEventDetailModal = (ev: UnifiedCalendarEvent) => {
     setSelectedEventModal(ev);
     setDecisionNotes('');
+    setConfirmDeleteLeaveInModal(false);
+    setDeleteLeaveModalNotes('');
     if (ev.attendanceRecord) {
       setEditingTimesheetDate(ev.attendanceRecord.date);
       setEditingTimesheetItems(
@@ -1138,23 +1140,34 @@ export const InteractiveTeamCalendar: React.FC<InteractiveTeamCalendarProps> = (
     }
   };
 
-  const handleDirectorDeleteLeaveFromCalendar = async (ev: UnifiedCalendarEvent) => {
-    if (!ev.leaveRecord || processingDecision) return;
+  const handleDirectorDeleteCalendarEvent = async (ev: UnifiedCalendarEvent) => {
+    if (processingDecision) return;
+    const reason = deleteLeaveModalNotes.trim() || undefined;
     setProcessingDecision(true);
     try {
-      const res = await api.deleteLeaveRequest(ev.leaveRecord.id, {
-        reason: deleteLeaveModalNotes.trim() || undefined,
-      });
+      let res: { bundle: AttendanceSystemBundle; message?: string } | null = null;
+      if (ev.category === 'LEAVE' && ev.leaveRecord) {
+        res = await api.deleteLeaveRequest(ev.leaveRecord.id, { reason });
+      } else if (ev.category === 'HOLIDAY' && ev.holidayRecord) {
+        res = await api.deleteHolidayRequest(ev.holidayRecord.id, { reason });
+      } else if (ev.category === 'WFA' && ev.wfaRecord) {
+        res = await api.deleteWfaRequest(ev.wfaRecord.id, { reason });
+      } else if (ev.category === 'FLEXTIME' && ev.flextimeRecord) {
+        res = await api.deleteFlextimeAssignment(ev.flextimeRecord.id, { reason });
+      }
+      if (!res) return;
       onBundleChange(res.bundle);
       onShowToast(
         res.message ||
-          `Cuti/izin ${ev.userName} (${ev.startDate} s/d ${ev.endDate}) berhasil dibatalkan & dihapus.`
+          `Jadwal ${ev.title} (${ev.startDate}${
+            ev.endDate !== ev.startDate ? ` s/d ${ev.endDate}` : ''
+          }) berhasil dihapus dari kalender & terekam di Audit Trail.`
       );
       setConfirmDeleteLeaveInModal(false);
       setDeleteLeaveModalNotes('');
       setSelectedEventModal(null);
     } catch (err: any) {
-      onShowError(err.message || 'Gagal membatalkan/menghapus cuti.');
+      onShowError(err.message || 'Gagal menghapus jadwal dari kalender.');
     } finally {
       setProcessingDecision(false);
     }
@@ -2080,68 +2093,109 @@ export const InteractiveTeamCalendar: React.FC<InteractiveTeamCalendarProps> = (
                       </div>
                     )}
 
-                    {/* Panel Otoritas Direktur: Batalkan / Hapus Cuti Semua Staf & Direktur (Termasuk yang Sudah Di-ACC / Review) */}
-                    {canDirectorDeleteLeave && ev.category === 'LEAVE' && ev.leaveRecord && (
-                      <div className="p-3 rounded-lg bg-rose-50/70 border border-rose-200 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="font-bold text-rose-950 flex items-center gap-1.5">
-                            <Trash2 className="w-3.5 h-3.5 text-rose-700" />
-                            <span>Otoritas Direktur: Batalkan / Hapus Jadwal Cuti</span>
-                          </div>
-                          {!confirmDeleteLeaveInModal && (
-                            <button
-                              type="button"
-                              disabled={processingDecision}
-                              onClick={() => setConfirmDeleteLeaveInModal(true)}
-                              className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              <span>Batalkan / Hapus Cuti</span>
-                            </button>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-rose-900">
-                          Berlaku untuk seluruh staf maupun Direktur, termasuk cuti yang telah berstatus Approved / Reviewed / Tercatat Finance. Kuota cuti dan jadwal kalender akan dipulihkan otomatis.
-                        </p>
-                        {confirmDeleteLeaveInModal && (
-                          <div className="pt-1.5 border-t border-rose-200/80 space-y-2">
-                            <input
-                              type="text"
-                              value={deleteLeaveModalNotes}
-                              onChange={(e) => setDeleteLeaveModalNotes(e.target.value)}
-                              placeholder="Catatan / alasan pembatalan Direktur (opsional)..."
-                              className="w-full px-2.5 py-1.5 text-xs border border-rose-300 rounded bg-white"
-                            />
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                disabled={processingDecision}
-                                onClick={() => {
-                                  setConfirmDeleteLeaveInModal(false);
-                                  setDeleteLeaveModalNotes('');
-                                }}
-                                className="px-2.5 py-1 rounded border border-rose-300 bg-white text-rose-800 text-[11px] font-semibold cursor-pointer"
-                              >
-                                Urungkan
-                              </button>
-                              <button
-                                type="button"
-                                disabled={processingDecision}
-                                onClick={() => handleDirectorDeleteLeaveFromCalendar(ev)}
-                                className="px-3 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                <span>
-                                  {processingDecision
-                                    ? 'Menghapus...'
-                                    : 'Konfirmasi Hapus Cuti'}
-                                </span>
-                              </button>
+                    {/* Panel Otoritas Direktur: Hapus Jadwal Kalender (Cuti, Hari Libur, WFA, & Flextime) — Terekam Permanen di Audit Trail */}
+                    {canDirectorDeleteLeave &&
+                      ((ev.category === 'LEAVE' && ev.leaveRecord) ||
+                        (ev.category === 'HOLIDAY' && ev.holidayRecord) ||
+                        (ev.category === 'WFA' && ev.wfaRecord) ||
+                        (ev.category === 'FLEXTIME' && ev.flextimeRecord)) && (() => {
+                        const deleteMeta =
+                          ev.category === 'LEAVE'
+                            ? {
+                                heading: 'Otoritas Direktur: Batalkan / Hapus Jadwal Cuti',
+                                buttonLabel: 'Batalkan / Hapus Cuti',
+                                confirmLabel: 'Konfirmasi Hapus Cuti',
+                                description:
+                                  'Berlaku untuk seluruh staf maupun Direktur, termasuk cuti berstatus Approved / Reviewed / Tercatat Finance. Kuota cuti & kalender dipulihkan otomatis dan terekam permanen di Audit Trail.',
+                                placeholder: 'Catatan / alasan pembatalan cuti Direktur (opsional)...',
+                              }
+                            : ev.category === 'HOLIDAY'
+                            ? {
+                                heading: 'Otoritas Direktur: Hapus Hari Libur dari Kalender',
+                                buttonLabel: 'Hapus Hari Libur',
+                                confirmLabel: 'Konfirmasi Hapus Hari Libur',
+                                description:
+                                  'Direktur berwenang menghapus jadwal Hari Libur Bersama / Nasional dari kalender meskipun sudah berstatus Approved / Reviewed / Tercatat Finance. Penghapusan terekam permanen di Audit Trail.',
+                                placeholder: 'Catatan / alasan penghapusan Hari Libur oleh Direktur (opsional)...',
+                              }
+                            : ev.category === 'WFA'
+                            ? {
+                                heading: 'Otoritas Direktur: Hapus Jadwal WFA dari Kalender',
+                                buttonLabel: 'Hapus Jadwal WFA',
+                                confirmLabel: 'Konfirmasi Hapus WFA',
+                                description:
+                                  'Direktur berwenang menghapus jadwal WFA dari kalender untuk seluruh staf maupun Direktur meskipun sudah berstatus Approved / Reviewed / Tercatat Finance. Penghapusan terekam permanen di Audit Trail.',
+                                placeholder: 'Catatan / alasan penghapusan WFA oleh Direktur (opsional)...',
+                              }
+                            : {
+                                heading: 'Otoritas Direktur: Hapus Jadwal Flextime dari Kalender',
+                                buttonLabel: 'Hapus Flextime',
+                                confirmLabel: 'Konfirmasi Hapus Flextime',
+                                description:
+                                  'Direktur berwenang menghapus pengaturan Flextime dari kalender meskipun sudah aktif / disetujui / direview. Penghapusan terekam permanen di Audit Trail.',
+                                placeholder: 'Catatan / alasan penghapusan Flextime oleh Direktur (opsional)...',
+                              };
+
+                        return (
+                          <div className="p-3 rounded-lg bg-rose-50/70 border border-rose-200 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="font-bold text-rose-950 flex items-center gap-1.5">
+                                <Trash2 className="w-3.5 h-3.5 text-rose-700" />
+                                <span>{deleteMeta.heading}</span>
+                              </div>
+                              {!confirmDeleteLeaveInModal && (
+                                <button
+                                  type="button"
+                                  disabled={processingDecision}
+                                  onClick={() => setConfirmDeleteLeaveInModal(true)}
+                                  className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>{deleteMeta.buttonLabel}</span>
+                                </button>
+                              )}
                             </div>
+                            <p className="text-[11px] text-rose-900">{deleteMeta.description}</p>
+                            {confirmDeleteLeaveInModal && (
+                              <div className="pt-1.5 border-t border-rose-200/80 space-y-2">
+                                <input
+                                  type="text"
+                                  value={deleteLeaveModalNotes}
+                                  onChange={(e) => setDeleteLeaveModalNotes(e.target.value)}
+                                  placeholder={deleteMeta.placeholder}
+                                  className="w-full px-2.5 py-1.5 text-xs border border-rose-300 rounded bg-white"
+                                />
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={processingDecision}
+                                    onClick={() => {
+                                      setConfirmDeleteLeaveInModal(false);
+                                      setDeleteLeaveModalNotes('');
+                                    }}
+                                    className="px-2.5 py-1 rounded border border-rose-300 bg-white text-rose-800 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Urungkan
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={processingDecision}
+                                    onClick={() => handleDirectorDeleteCalendarEvent(ev)}
+                                    className="px-3 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>
+                                      {processingDecision
+                                        ? 'Menghapus...'
+                                        : deleteMeta.confirmLabel}
+                                    </span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    )}
+                        );
+                      })()}
                   </div>
                 </>
               );

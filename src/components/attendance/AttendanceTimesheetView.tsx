@@ -515,6 +515,16 @@ export const AttendanceTimesheetView: React.FC<AttendanceTimesheetViewProps> = (
   const [leaveToDeleteModal, setLeaveToDeleteModal] = useState<LeaveRequestRecord | null>(null);
   const [deleteLeaveReason, setDeleteLeaveReason] = useState<string>('');
   const [deletingLeaveRequest, setDeletingLeaveRequest] = useState<boolean>(false);
+  const [calendarItemToDeleteModal, setCalendarItemToDeleteModal] = useState<{
+    type: 'HOLIDAY' | 'WFA';
+    id: string;
+    title: string;
+    subtitle: string;
+    dateRange: string;
+    status: string;
+  } | null>(null);
+  const [deleteCalendarItemReason, setDeleteCalendarItemReason] = useState<string>('');
+  const [deletingCalendarItem, setDeletingCalendarItem] = useState<boolean>(false);
   const [wfaDecisionNotesMap, setWfaDecisionNotesMap] = useState<Record<string, string>>({});
   const [flexDecisionNotesMap, setFlexDecisionNotesMap] = useState<Record<string, string>>({});
   const [holidayDecisionNotesMap, setHolidayDecisionNotesMap] = useState<Record<string, string>>({});
@@ -1460,6 +1470,32 @@ export const AttendanceTimesheetView: React.FC<AttendanceTimesheetViewProps> = (
       setErrorMsg(err.message || 'Gagal membatalkan/menghapus pengajuan cuti.');
     } finally {
       setDeletingLeaveRequest(false);
+    }
+  };
+
+  const handleConfirmDeleteCalendarItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!calendarItemToDeleteModal || deletingCalendarItem) return;
+    setErrorMsg(null);
+    setDeletingCalendarItem(true);
+    try {
+      const target = calendarItemToDeleteModal;
+      const reason = deleteCalendarItemReason.trim() || undefined;
+      const res =
+        target.type === 'HOLIDAY'
+          ? await api.deleteHolidayRequest(target.id, { reason })
+          : await api.deleteWfaRequest(target.id, { reason });
+      setBundle(res.bundle);
+      setCalendarItemToDeleteModal(null);
+      setDeleteCalendarItemReason('');
+      showToast(
+        res.message ||
+          `Jadwal ${target.title} (${target.dateRange}) berhasil dihapus dari kalender & terekam di Audit Trail.`
+      );
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Gagal menghapus jadwal kalender.');
+    } finally {
+      setDeletingCalendarItem(false);
     }
   };
 
@@ -3735,6 +3771,31 @@ export const AttendanceTimesheetView: React.FC<AttendanceTimesheetViewProps> = (
                                   Informasi ke Finance (Tanpa Approval)
                                 </span>
                               )}
+                              {canDirectorDeleteLeave && (
+                                <div className="mt-1.5 flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const sD = w.startDate || w.date;
+                                      const eD = w.endDate || sD;
+                                      setDeleteCalendarItemReason('');
+                                      setCalendarItemToDeleteModal({
+                                        type: 'WFA',
+                                        id: w.id,
+                                        title: `WFA — ${w.userName}`,
+                                        subtitle: `${w.userRoleTitle} • ${w.department}`,
+                                        dateRange: sD === eD ? sD : `${sD} s/d ${eD}`,
+                                        status: w.status,
+                                      });
+                                    }}
+                                    className="px-2 py-1 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                    title="Hapus jadwal WFA dari kalender (Direktur)"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus WFA</span>
+                                  </button>
+                                </div>
+                              )}
                             </td>
                           )}
                         </tr>
@@ -4008,6 +4069,34 @@ export const AttendanceTimesheetView: React.FC<AttendanceTimesheetViewProps> = (
                                       Tercatat di Finance
                                     </span>
                                   )}
+                                </div>
+                              )}
+                              {canDirectorDeleteLeave && (
+                                <div className="mt-1.5 flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const sD = h.startDate;
+                                      const eD = h.endDate || sD;
+                                      setDeleteCalendarItemReason('');
+                                      setCalendarItemToDeleteModal({
+                                        type: 'HOLIDAY',
+                                        id: h.id,
+                                        title: h.title.replace(
+                                          /Personal Holiday/gi,
+                                          'Hari Libur Bersama'
+                                        ),
+                                        subtitle: `Seluruh Tim WIJNA • ${h.reason || 'Hari Libur Bersama'}`,
+                                        dateRange: sD === eD ? sD : `${sD} s/d ${eD}`,
+                                        status: h.status,
+                                      });
+                                    }}
+                                    className="px-2 py-1 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                    title="Hapus jadwal Hari Libur dari kalender (Direktur)"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus Libur</span>
+                                  </button>
                                 </div>
                               )}
                             </td>
@@ -6264,6 +6353,99 @@ export const AttendanceTimesheetView: React.FC<AttendanceTimesheetViewProps> = (
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>
                     {deletingLeaveRequest ? 'Menghapus...' : 'Ya, Batalkan & Hapus Cuti'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MODAL KONFIRMASI HAPUS JADWAL KALENDER (HARI LIBUR / WFA) OLEH DIREKTUR */}
+      {/* ===================================================================== */}
+      {calendarItemToDeleteModal && canDirectorDeleteLeave && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div className="bg-white rounded-xl border border-[#E5E5E3] shadow-xl max-w-md w-full overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#E5E5E3] flex items-center justify-between bg-rose-50/70">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-700" />
+                <h3 className="text-xs font-bold text-rose-950">
+                  {calendarItemToDeleteModal.type === 'HOLIDAY'
+                    ? 'Hapus Hari Libur dari Kalender (Otoritas Direktur)'
+                    : 'Hapus Jadwal WFA dari Kalender (Otoritas Direktur)'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!deletingCalendarItem) {
+                    setCalendarItemToDeleteModal(null);
+                    setDeleteCalendarItemReason('');
+                  }
+                }}
+                className="p-1 rounded text-[#787774] hover:text-[#252525] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmDeleteCalendarItem} className="p-4 space-y-3 text-xs">
+              <div className="p-3 rounded-lg bg-[#F7F7F5] border border-[#E5E5E3] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-[#171717] text-sm">
+                      {calendarItemToDeleteModal.title}
+                    </div>
+                    <div className="text-[11px] text-[#6B6B68]">
+                      {calendarItemToDeleteModal.subtitle}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-white border border-[#DCDCD8] text-[10.5px] font-semibold text-[#37352F] whitespace-nowrap">
+                    {calendarItemToDeleteModal.status}
+                  </span>
+                </div>
+                <div className="pt-1.5 border-t border-[#E6E5E0] text-[11px] text-[#37352F]">
+                  <strong>Tanggal:</strong> {calendarItemToDeleteModal.dateRange}
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-md bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                Tindakan ini akan menghapus jadwal dari <strong>Kalender Tim &amp; database MySQL</strong> meskipun sudah disetujui / direview, serta <strong>terekam permanen di Audit Trail</strong>.
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#37352F] mb-1">
+                  Catatan / Alasan Penghapusan Direktur (Opsional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={deleteCalendarItemReason}
+                  onChange={(e) => setDeleteCalendarItemReason(e.target.value)}
+                  placeholder="Contoh: Penyesuaian jadwal operasional / koreksi kalender kelembagaan..."
+                  className="w-full px-2.5 py-1.5 border border-[#D9D9D6] rounded bg-white"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EFEFED]">
+                <button
+                  type="button"
+                  disabled={deletingCalendarItem}
+                  onClick={() => {
+                    setCalendarItemToDeleteModal(null);
+                    setDeleteCalendarItemReason('');
+                  }}
+                  className="px-3 py-1.5 rounded border border-[#D9D9D6] font-semibold text-[#5A5A58] hover:bg-[#F4F4F2] cursor-pointer"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="submit"
+                  disabled={deletingCalendarItem}
+                  className="px-3.5 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    {deletingCalendarItem ? 'Menghapus...' : 'Ya, Hapus dari Kalender'}
                   </span>
                 </button>
               </div>
