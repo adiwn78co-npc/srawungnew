@@ -384,3 +384,182 @@ CREATE TABLE IF NOT EXISTS system_kv_store (
   store_value LONGTEXT NOT NULL,
   updated_at VARCHAR(64) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================================
+-- WIJNA INVENTORY & ASSET MANAGEMENT — INTEGRATED MODULE TABLES
+-- Safe incremental migration (CREATE TABLE IF NOT EXISTS)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS inventory_categories (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  code VARCHAR(32) NOT NULL,
+  name VARCHAR(160) NOT NULL,
+  description TEXT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at VARCHAR(64) NOT NULL,
+  UNIQUE KEY uq_inv_cat_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_assets (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  asset_code VARCHAR(64) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  category_id VARCHAR(128) NULL,
+  category_name VARCHAR(160) NOT NULL,
+  description TEXT NULL,
+  brand VARCHAR(160) NULL,
+  model VARCHAR(160) NULL,
+  serial_number VARCHAR(160) NULL,
+  quantity INT NOT NULL DEFAULT 1,
+  unit VARCHAR(48) NOT NULL DEFAULT 'Unit',
+  acquisition_date VARCHAR(32) NULL,
+  acquisition_value DECIMAL(18, 2) NOT NULL DEFAULT 0,
+  currency VARCHAR(16) NOT NULL DEFAULT 'IDR',
+  funding_source VARCHAR(160) NULL,
+  donor_name VARCHAR(255) NULL,
+  grant_number VARCHAR(128) NULL,
+  invoice_number VARCHAR(128) NULL,
+  ownership_type VARCHAR(64) NOT NULL DEFAULT 'WIJNA-Owned',
+  ownership_specify VARCHAR(255) NULL,
+  is_general_operations TINYINT(1) NOT NULL DEFAULT 1,
+  program_id VARCHAR(128) NULL,
+  program_name VARCHAR(255) NULL,
+  project_name VARCHAR(255) NULL,
+  outcome_id VARCHAR(128) NULL,
+  outcome_name TEXT NULL,
+  output_id VARCHAR(128) NULL,
+  output_name TEXT NULL,
+  activity_id VARCHAR(128) NULL,
+  activity_name TEXT NULL,
+  location VARCHAR(255) NOT NULL DEFAULT 'WIJNA Main Office',
+  specific_location VARCHAR(255) NULL,
+  responsible_user_id VARCHAR(128) NULL,
+  responsible_user_name VARCHAR(255) NULL,
+  department VARCHAR(160) NULL,
+  asset_condition VARCHAR(48) NOT NULL DEFAULT 'Good',
+  operational_status VARCHAR(64) NOT NULL DEFAULT 'Available',
+  last_inspection_date VARCHAR(32) NULL,
+  last_opname_status VARCHAR(64) NULL,
+  closure_disposition VARCHAR(64) NULL DEFAULT 'Pending Decision',
+  closure_decision_notes TEXT NULL,
+  closure_decided_by VARCHAR(255) NULL,
+  closure_decided_at VARCHAR(64) NULL,
+  remarks TEXT NULL,
+  created_by_id VARCHAR(128) NULL,
+  created_by_name VARCHAR(255) NULL,
+  created_at VARCHAR(64) NOT NULL,
+  updated_at VARCHAR(64) NOT NULL,
+  UNIQUE KEY uq_inv_asset_code (asset_code),
+  INDEX idx_inv_assets_category (category_name),
+  INDEX idx_inv_assets_ownership (ownership_type),
+  INDEX idx_inv_assets_program (program_id),
+  INDEX idx_inv_assets_location (location),
+  INDEX idx_inv_assets_condition (asset_condition),
+  INDEX idx_inv_assets_status (operational_status),
+  INDEX idx_inv_assets_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_assignments (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  asset_id VARCHAR(128) NOT NULL,
+  assigned_to_type VARCHAR(48) NOT NULL,
+  assigned_to_id VARCHAR(128) NULL,
+  assigned_to_name VARCHAR(255) NOT NULL,
+  assignment_date VARCHAR(32) NOT NULL,
+  expected_return_date VARCHAR(32) NULL,
+  returned_date VARCHAR(32) NULL,
+  notes TEXT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'Active',
+  recorded_by_id VARCHAR(128) NULL,
+  recorded_by_name VARCHAR(255) NULL,
+  created_at VARCHAR(64) NOT NULL,
+  INDEX idx_inv_assign_asset (asset_id),
+  INDEX idx_inv_assign_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_movements (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  asset_id VARCHAR(128) NOT NULL,
+  previous_location VARCHAR(255) NULL,
+  previous_specific_location VARCHAR(255) NULL,
+  new_location VARCHAR(255) NOT NULL,
+  new_specific_location VARCHAR(255) NULL,
+  movement_date VARCHAR(32) NOT NULL,
+  reason TEXT NULL,
+  responsible_user_id VARCHAR(128) NULL,
+  responsible_user_name VARCHAR(255) NULL,
+  recorded_by_id VARCHAR(128) NULL,
+  recorded_by_name VARCHAR(255) NULL,
+  created_at VARCHAR(64) NOT NULL,
+  INDEX idx_inv_move_asset (asset_id),
+  INDEX idx_inv_move_date (movement_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_maintenance (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  asset_id VARCHAR(128) NOT NULL,
+  maintenance_date VARCHAR(32) NOT NULL,
+  description TEXT NOT NULL,
+  cost DECIMAL(18, 2) NOT NULL DEFAULT 0,
+  status VARCHAR(48) NOT NULL DEFAULT 'In Progress',
+  vendor_name VARCHAR(255) NULL,
+  completed_date VARCHAR(32) NULL,
+  recorded_by_id VARCHAR(128) NULL,
+  recorded_by_name VARCHAR(255) NULL,
+  created_at VARCHAR(64) NOT NULL,
+  INDEX idx_inv_maint_asset (asset_id),
+  INDEX idx_inv_maint_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_disposals (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  asset_id VARCHAR(128) NOT NULL,
+  transfer_type VARCHAR(64) NOT NULL,
+  recipient VARCHAR(255) NULL,
+  action_date VARCHAR(32) NOT NULL,
+  reason TEXT NULL,
+  approval_status VARCHAR(64) NOT NULL DEFAULT 'Approved',
+  approved_by_name VARCHAR(255) NULL,
+  document_ref VARCHAR(255) NULL,
+  previous_ownership VARCHAR(64) NULL,
+  new_ownership VARCHAR(64) NULL,
+  recorded_by_id VARCHAR(128) NULL,
+  recorded_by_name VARCHAR(255) NULL,
+  created_at VARCHAR(64) NOT NULL,
+  INDEX idx_inv_disp_asset (asset_id),
+  INDEX idx_inv_disp_type (transfer_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_stock_opname (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  asset_id VARCHAR(128) NOT NULL,
+  audit_period VARCHAR(64) NOT NULL,
+  location VARCHAR(255) NULL,
+  verification_status VARCHAR(48) NOT NULL,
+  observed_condition VARCHAR(48) NULL,
+  observed_location VARCHAR(255) NULL,
+  observed_quantity INT NULL,
+  notes TEXT NULL,
+  verified_by_id VARCHAR(128) NULL,
+  verified_by_name VARCHAR(255) NULL,
+  verified_at VARCHAR(64) NOT NULL,
+  INDEX idx_inv_opname_asset (asset_id),
+  INDEX idx_inv_opname_period (audit_period)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_documents (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  asset_id VARCHAR(128) NOT NULL,
+  doc_type VARCHAR(64) NOT NULL DEFAULT 'Other',
+  file_name VARCHAR(255) NOT NULL,
+  mime_type VARCHAR(128) NULL,
+  file_size INT NULL,
+  data_url MEDIUMTEXT NULL,
+  external_url TEXT NULL,
+  notes TEXT NULL,
+  uploaded_by_id VARCHAR(128) NULL,
+  uploaded_by_name VARCHAR(255) NULL,
+  uploaded_at VARCHAR(64) NOT NULL,
+  INDEX idx_inv_doc_asset (asset_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+

@@ -13,6 +13,7 @@ import { AuditTrailView } from './components/audit/AuditTrailView.js';
 import { MonitoringToolsView } from './components/monitoring/MonitoringToolsView.js';
 import { ParticipantDatabaseView } from './components/participants/ParticipantDatabaseView.js';
 import { AttendanceTimesheetView } from './components/attendance/AttendanceTimesheetView.js';
+import { InventoryModuleView } from './components/inventory/InventoryModuleView.js';
 import { LoginPage } from './components/auth/LoginPage.js';
 import { AppErrorBoundary } from './components/common/AppErrorBoundary.js';
 import {
@@ -430,6 +431,9 @@ function MainAppContent() {
     'monitoring-tools': 'Your Missions',
     'my-tors': currentUser?.role === 'staff' ? 'TOR Saya' : 'Daftar Dokumen TOR',
     finance: 'WIJNA Finance Workspace',
+    'inventory-overview': 'Inventory — Overview',
+    'inventory-register': 'Inventory — Asset Register',
+    'inventory-reports': 'Inventory — Reports',
     approvals: 'Your Next Steps',
     users: 'System Organisator — Kelola Pengguna & Pengaturan Organisasi',
     audit: 'Our Journey',
@@ -761,6 +765,38 @@ function MainAppContent() {
                   onRefreshData={loadData}
                   onSelectTor={handleSelectTor}
                   onCreateTor={handleOpenCreateTor}
+                />
+              )}
+
+              {(activeTab === 'inventory-overview' ||
+                activeTab === 'inventory-register' ||
+                activeTab === 'inventory-reports') && (
+                <InventoryModuleView
+                  section={
+                    activeTab === 'inventory-overview'
+                      ? 'overview'
+                      : activeTab === 'inventory-register'
+                      ? 'register'
+                      : 'reports'
+                  }
+                  onNavigateSection={(sec) => {
+                    if (sec === 'overview') setActiveTab('inventory-overview');
+                    else if (sec === 'register') setActiveTab('inventory-register');
+                    else setActiveTab('inventory-reports');
+                  }}
+                  programs={programs}
+                  outcomes={outcomes}
+                  outputs={outputs}
+                  activities={activities}
+                  users={allUsers}
+                  onRefreshGlobalAudit={() => {
+                    api
+                      .getAuditLogs()
+                      .then((logs) => {
+                        if (Array.isArray(logs)) setAuditLogs(logs);
+                      })
+                      .catch(() => {});
+                  }}
                 />
               )}
 

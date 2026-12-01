@@ -497,7 +497,8 @@ export interface AuditLog {
     | 'PARTICIPANT'
     | 'ATTENDANCE'
     | 'FINANCE_SETTING'
-    | 'CASH_RECONCILIATION';
+    | 'CASH_RECONCILIATION'
+    | 'INVENTORY';
   entityId: string;
   details: string;
   timestamp: string;
@@ -1743,6 +1744,9 @@ export interface ComputedCashReconciliation {
   sourceCashLabel: string;
   formulaNote: string;
 }
+
+export * from './inventory.js';
+
 
 
 

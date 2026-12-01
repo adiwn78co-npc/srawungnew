@@ -1160,6 +1160,172 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  // Inventory & Asset Management
+  getInventoryBootstrap: () =>
+    request<import('../types').InventoryBootstrapResponse>('/api/inventory/bootstrap'),
+  getInventoryAssetDetail: (id: string) =>
+    request<import('../types').InventoryAssetDetailBundle>(
+      `/api/inventory/assets/${encodeURIComponent(id)}`
+    ),
+  createInventoryCategory: (payload: { name: string; code?: string; description?: string }) =>
+    request<{ category: import('../types').InventoryCategory }>('/api/inventory/categories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createInventoryAsset: (payload: Record<string, any>) =>
+    request<{ asset: import('../types').InventoryAsset }>('/api/inventory/assets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateInventoryAsset: (id: string, payload: Record<string, any>) =>
+    request<{ asset: import('../types').InventoryAsset }>(
+      `/api/inventory/assets/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteInventoryAsset: (id: string) =>
+    request<{ message: string }>(`/api/inventory/assets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  assignInventoryAsset: (
+    id: string,
+    payload: {
+      assignedToType: string;
+      assignedToId?: string;
+      assignedToName: string;
+      assignmentDate: string;
+      expectedReturnDate?: string;
+      notes?: string;
+    }
+  ) =>
+    request<{
+      assignment: import('../types').InventoryAssignment;
+      detail: import('../types').InventoryAssetDetailBundle;
+    }>(`/api/inventory/assets/${encodeURIComponent(id)}/assign`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  moveInventoryAsset: (
+    id: string,
+    payload: {
+      newLocation: string;
+      newSpecificLocation?: string;
+      movementDate: string;
+      reason?: string;
+      responsibleUserId?: string;
+      responsibleUserName?: string;
+    }
+  ) =>
+    request<{
+      movement: import('../types').InventoryMovement;
+      detail: import('../types').InventoryAssetDetailBundle;
+    }>(`/api/inventory/assets/${encodeURIComponent(id)}/move`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  logInventoryMaintenance: (
+    id: string,
+    payload: {
+      maintenanceDate: string;
+      description: string;
+      cost?: number;
+      status: string;
+      vendorName?: string;
+      completedDate?: string;
+    }
+  ) =>
+    request<{
+      maintenance: import('../types').InventoryMaintenance;
+      detail: import('../types').InventoryAssetDetailBundle;
+    }>(`/api/inventory/assets/${encodeURIComponent(id)}/maintenance`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  transferInventoryAsset: (
+    id: string,
+    payload: {
+      transferType: string;
+      recipient?: string;
+      actionDate: string;
+      reason?: string;
+      approvalStatus?: string;
+      approvedByName?: string;
+      documentRef?: string;
+      newOwnership?: string;
+    }
+  ) =>
+    request<{
+      disposal: import('../types').InventoryDisposal;
+      detail: import('../types').InventoryAssetDetailBundle;
+    }>(`/api/inventory/assets/${encodeURIComponent(id)}/transfer`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  addInventoryDocument: (
+    id: string,
+    payload: {
+      docType: string;
+      fileName: string;
+      mimeType?: string;
+      fileSize?: number;
+      dataUrl?: string;
+      externalUrl?: string;
+      notes?: string;
+    }
+  ) =>
+    request<{
+      document: import('../types').InventoryDocument;
+      detail: import('../types').InventoryAssetDetailBundle;
+    }>(`/api/inventory/assets/${encodeURIComponent(id)}/documents`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteInventoryDocument: (docId: string) =>
+    request<{ message: string }>(`/api/inventory/documents/${encodeURIComponent(docId)}`, {
+      method: 'DELETE',
+    }),
+  recordStockOpname: (payload: {
+    assetId: string;
+    auditPeriod: string;
+    location?: string;
+    verificationStatus: string;
+    observedCondition?: string;
+    observedLocation?: string;
+    observedQuantity?: number;
+    notes?: string;
+  }) =>
+    request<{ record: import('../types').InventoryStockOpnameRecord }>(
+      '/api/inventory/stock-opname',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  updateProjectClosureDisposition: (
+    id: string,
+    payload: {
+      closureDisposition: string;
+      closureDecisionNotes?: string;
+    }
+  ) =>
+    request<{ asset: import('../types').InventoryAsset }>(
+      `/api/inventory/assets/${encodeURIComponent(id)}/closure-disposition`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  importInventoryAssetsExcel: (rows: Array<Record<string, any>>) =>
+    request<{ imported: import('../types').InventoryAsset[]; skipped: number }>(
+      '/api/inventory/import',
+      {
+        method: 'POST',
+        body: JSON.stringify({ rows }),
+      }
+    ),
+
   // Stats & Audit
   getStats: () => request<DashboardStats>('/api/stats'),
   getAuditLogs: () => request<AuditLog[]>('/api/audit-logs'),

@@ -15,6 +15,9 @@ import {
   Clock,
   Smartphone,
   Wallet,
+  Package,
+  ChevronDown,
+  ChevronRight,
   X,
 } from 'lucide-react';
 
@@ -57,6 +60,9 @@ export type NavTab =
   | 'monitoring-tools'
   | 'my-tors'
   | 'finance'
+  | 'inventory-overview'
+  | 'inventory-register'
+  | 'inventory-reports'
   | 'approvals'
   | 'users'
   | 'audit';
@@ -92,6 +98,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [attendanceBundle, setAttendanceBundle] = useState<AttendanceSystemBundle | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const lockedTodayDate = new Date(nowMs).toISOString().slice(0, 10);
+
+  const isInventoryActive =
+    activeTab === 'inventory-overview' ||
+    activeTab === 'inventory-register' ||
+    activeTab === 'inventory-reports';
+  const [inventoryExpanded, setInventoryExpanded] = useState<boolean>(isInventoryActive);
+
+  useEffect(() => {
+    if (isInventoryActive) {
+      setInventoryExpanded(true);
+    }
+  }, [isInventoryActive]);
 
   // Real-time 1-second ticker connected to Your Contribution (display-only; never auto-clocks out)
   useEffect(() => {
@@ -320,38 +338,109 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
-              <button
-                key={item.id}
-                onClick={() => {
-                  onSelectTab(item.id);
-                  if (onCloseMobileDrawer) onCloseMobileDrawer();
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-[14px] font-medium transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[#EAEAE8] text-[#252525] font-semibold'
-                    : 'text-[#5A5A58] hover:text-[#252525] hover:bg-[#EFEFEA]'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-[#3867F5]' : 'text-[#787774]'
-                    }`}
-                  />
-                  <span>{item.label}</span>
-                </div>
-                {item.badge !== undefined && (
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-full font-bold ${
-                      isActive
-                        ? 'bg-[#3867F5] text-white'
-                        : 'bg-[#F28B24] text-white'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
+              <React.Fragment key={item.id}>
+                <button
+                  onClick={() => {
+                    onSelectTab(item.id);
+                    if (onCloseMobileDrawer) onCloseMobileDrawer();
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-[14px] font-medium transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-[#EAEAE8] text-[#252525] font-semibold'
+                      : 'text-[#5A5A58] hover:text-[#252525] hover:bg-[#EFEFEA]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-[#3867F5]' : 'text-[#787774]'
+                      }`}
+                    />
+                    <span>{item.label}</span>
+                  </div>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`text-xs px-2 py-0.5 rounded-full font-bold ${
+                        isActive
+                          ? 'bg-[#3867F5] text-white'
+                          : 'bg-[#F28B24] text-white'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+
+                {/* Inventory Collapsible Menu (placed after Finance & Budget or Monitoring Tools) */}
+                {item.id === 'monitoring-tools' && (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!inventoryExpanded) {
+                          setInventoryExpanded(true);
+                          if (!isInventoryActive) {
+                            onSelectTab('inventory-overview');
+                            if (onCloseMobileDrawer) onCloseMobileDrawer();
+                          }
+                        } else {
+                          setInventoryExpanded(false);
+                        }
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-[14px] font-medium transition-colors cursor-pointer ${
+                        isInventoryActive
+                          ? 'bg-[#EAEAE8] text-[#252525] font-semibold'
+                          : 'text-[#5A5A58] hover:text-[#252525] hover:bg-[#EFEFEA]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Package
+                          className={`w-4 h-4 shrink-0 ${
+                            isInventoryActive ? 'text-[#3867F5]' : 'text-[#787774]'
+                          }`}
+                        />
+                        <span>Inventory</span>
+                      </div>
+                      {inventoryExpanded ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-[#787774]" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-[#787774]" />
+                      )}
+                    </button>
+
+                    {inventoryExpanded && (
+                      <div className="mt-0.5 ml-4 pl-2.5 border-l border-[#E2E2DE] space-y-0.5">
+                        {(
+                          [
+                            { id: 'inventory-overview' as NavTab, label: 'Overview' },
+                            { id: 'inventory-register' as NavTab, label: 'Asset Register' },
+                            { id: 'inventory-reports' as NavTab, label: 'Reports' },
+                          ] as const
+                        ).map((sub) => {
+                          const subActive = activeTab === sub.id;
+                          return (
+                            <button
+                              key={sub.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectTab(sub.id);
+                                if (onCloseMobileDrawer) onCloseMobileDrawer();
+                              }}
+                              className={`w-full text-left px-2.5 py-1.5 rounded-md text-[13px] transition-colors cursor-pointer ${
+                                subActive
+                                  ? 'bg-[#EAEAE8] text-[#252525] font-semibold'
+                                  : 'text-[#5A5A58] hover:text-[#252525] hover:bg-[#EFEFEA]'
+                              }`}
+                            >
+                              {sub.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 )}
-              </button>
+              </React.Fragment>
             );
           })}
       </nav>

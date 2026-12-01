@@ -84,6 +84,24 @@ import {
   parseProgramHierarchyWorkbookBuffer,
 } from './src/lib/hierarchyExcelParser.ts';
 import { fetchMysqlCurrentTimestampIso } from './src/server/mysqlPool.ts';
+import {
+  addInventoryDocument,
+  bulkImportInventoryAssets,
+  createInventoryAsset,
+  createInventoryCategory,
+  deleteInventoryAsset,
+  deleteInventoryDocument,
+  getInventoryAssetDetail,
+  getInventoryBootstrap,
+  recordInventoryAssignment,
+  recordInventoryMaintenance,
+  recordInventoryMovement,
+  recordInventoryTransferOrDisposal,
+  recordStockOpnameEntry,
+  resolveInventoryPermissions,
+  updateInventoryAsset,
+  updateProjectClosureDisposition,
+} from './src/server/inventoryService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13738,6 +13756,345 @@ async function startServer() {
     db.resetToSeed();
     ensureUserSecurityFieldsInitialized();
     res.json({ message: 'Database telah direset ke konfigurasi awal' });
+  });
+
+  // ============================================================================
+  // WIJNA INVENTORY & ASSET MANAGEMENT API (INTEGRATED MYSQL MODULE)
+  // ============================================================================
+  function appendInventoryAudit(
+    actor: User,
+    action: string,
+    entityId: string,
+    details: string
+  ) {
+    try {
+      db.update((draft) => {
+        draft.auditLogs.unshift({
+          id: `log-inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: actor.roleTitle,
+          action: `[Inventory & Asset] ${action}`,
+          entityType: 'INVENTORY',
+          entityId,
+          details,
+          timestamp: new Date().toISOString(),
+        });
+      });
+    } catch {
+      // Never block inventory mutation if audit log append encounters a transient error
+    }
+  }
+
+  app.get('/api/inventory/bootstrap', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const data = await getInventoryBootstrap(currentUser);
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/inventory/assets/:id', async (req: Request, res: Response, next) => {
+    try {
+      getCurrentUser(req);
+      const detail = await getInventoryAssetDetail(req.params.id);
+      if (!detail) {
+        return res.status(404).json({ error: 'Asset not found.' });
+      }
+      res.json(detail);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/categories', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to manage inventory categories.' });
+      }
+      const category = await createInventoryCategory(req.body || {}, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        'Create Inventory Category',
+        category.id,
+        `${currentUser.name} created inventory category "${category.name}" (${category.code}).`
+      );
+      res.status(201).json({ category });
+    } catch (err: any) {
+      if (err?.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ error: 'A category with that name already exists.' });
+      }
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/assets', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to register assets.' });
+      }
+      const asset = await createInventoryAsset(req.body || {}, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        'Register Asset',
+        asset.id,
+        `${currentUser.name} registered asset ${asset.assetCode} — ${asset.name} (${asset.ownershipType}, Location: ${asset.location}).`
+      );
+      res.status(201).json({ asset });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.put('/api/inventory/assets/:id', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to edit assets.' });
+      }
+      const asset = await updateInventoryAsset(req.params.id, req.body || {}, currentUser);
+      if (!asset) {
+        return res.status(404).json({ error: 'Asset not found.' });
+      }
+      appendInventoryAudit(
+        currentUser,
+        'Update Asset',
+        asset.id,
+        `${currentUser.name} updated asset ${asset.assetCode} — ${asset.name} (${asset.ownershipType}, Status: ${asset.status}, Condition: ${asset.condition}).`
+      );
+      res.json({ asset });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/inventory/assets/:id', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canDeleteAssets) {
+        return res.status(403).json({
+          error: 'Only Director, Finance, or System Admin may permanently delete assets.',
+        });
+      }
+      const deleted = await deleteInventoryAsset(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Asset not found.' });
+      }
+      appendInventoryAudit(
+        currentUser,
+        'Delete Asset',
+        deleted.id,
+        `${currentUser.name} deleted asset ${deleted.assetCode} — ${deleted.name} (${deleted.ownershipType}, Location: ${deleted.location}).`
+      );
+      res.json({ message: `Asset ${deleted.assetCode} deleted.` });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/assets/:id/assign', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to assign assets.' });
+      }
+      const assignment = await recordInventoryAssignment(req.params.id, req.body || {}, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        'Assign Asset',
+        req.params.id,
+        `${currentUser.name} assigned asset ${req.params.id} to ${assignment.assignedToType}: ${assignment.assignedToName} (${assignment.assignmentDate}).`
+      );
+      const detail = await getInventoryAssetDetail(req.params.id);
+      res.status(201).json({ assignment, detail });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/assets/:id/move', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to record asset movement.' });
+      }
+      const movement = await recordInventoryMovement(req.params.id, req.body || {}, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        'Move Asset',
+        req.params.id,
+        `${currentUser.name} moved asset ${req.params.id} from "${movement.previousLocation || '-'}" to "${movement.newLocation}".`
+      );
+      const detail = await getInventoryAssetDetail(req.params.id);
+      res.status(201).json({ movement, detail });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/assets/:id/maintenance', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to log maintenance.' });
+      }
+      const maintenance = await recordInventoryMaintenance(req.params.id, req.body || {}, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        'Log Maintenance',
+        req.params.id,
+        `${currentUser.name} recorded maintenance (${maintenance.status}) for asset ${req.params.id}: ${maintenance.description}.`
+      );
+      const detail = await getInventoryAssetDetail(req.params.id);
+      res.status(201).json({ maintenance, detail });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/assets/:id/transfer', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canApproveTransfers) {
+        return res.status(403).json({
+          error: 'Only Director, Finance, Program Manager, or Admin may record transfer or disposal.',
+        });
+      }
+      const disposal = await recordInventoryTransferOrDisposal(req.params.id, req.body || {}, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        `Asset ${disposal.transferType}`,
+        req.params.id,
+        `${currentUser.name} recorded ${disposal.transferType} for asset ${req.params.id}${
+          disposal.recipient ? ` (Recipient: ${disposal.recipient})` : ''
+        }.`
+      );
+      const detail = await getInventoryAssetDetail(req.params.id);
+      res.status(201).json({ disposal, detail });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/assets/:id/documents', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to upload asset documents.' });
+      }
+      const document = await addInventoryDocument(req.params.id, req.body || {}, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        'Attach Document',
+        req.params.id,
+        `${currentUser.name} attached ${document.docType} ("${document.fileName}") to asset ${req.params.id}.`
+      );
+      const detail = await getInventoryAssetDetail(req.params.id);
+      res.status(201).json({ document, detail });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/inventory/documents/:docId', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to remove documents.' });
+      }
+      const deleted = await deleteInventoryDocument(req.params.docId);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Document not found.' });
+      }
+      appendInventoryAudit(
+        currentUser,
+        'Remove Document',
+        req.params.docId,
+        `${currentUser.name} removed document ${req.params.docId}.`
+      );
+      res.json({ message: 'Document removed.' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/stock-opname', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const record = await recordStockOpnameEntry(req.body || {}, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        'Stock Opname Verification',
+        record.assetId,
+        `${currentUser.name} verified asset ${record.assetId} (${record.auditPeriod}): ${record.verificationStatus}.`
+      );
+      res.status(201).json({ record });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/assets/:id/closure-disposition', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canApproveTransfers) {
+        return res.status(403).json({
+          error: 'Only Director, Finance, Program Manager, or Admin may document project closure decisions.',
+        });
+      }
+      const asset = await updateProjectClosureDisposition(req.params.id, req.body || {}, currentUser);
+      if (!asset) {
+        return res.status(404).json({ error: 'Asset not found.' });
+      }
+      appendInventoryAudit(
+        currentUser,
+        'Project Closure Decision',
+        asset.id,
+        `${currentUser.name} set project closure disposition for ${asset.assetCode} to "${asset.closureDisposition}".`
+      );
+      res.json({ asset });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/inventory/import', async (req: Request, res: Response, next) => {
+    try {
+      const currentUser = getCurrentUser(req);
+      const perms = resolveInventoryPermissions(currentUser);
+      if (!perms.canManageAssets) {
+        return res.status(403).json({ error: 'You do not have permission to import assets.' });
+      }
+      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      if (rows.length === 0) {
+        return res.status(400).json({ error: 'No valid rows found in Excel file.' });
+      }
+      const result = await bulkImportInventoryAssets(rows, currentUser);
+      appendInventoryAudit(
+        currentUser,
+        'Bulk Import Excel',
+        'inventory-import',
+        `${currentUser.name} imported ${result.imported.length} assets from Excel (${result.skipped} skipped).`
+      );
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Safe Production Error Handler for API routes (No stack traces or sensitive secrets leaked)
