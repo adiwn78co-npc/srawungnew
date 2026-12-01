@@ -371,8 +371,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   )}
                 </button>
 
-                {/* Inventory Collapsible Menu (placed after Finance & Budget or Monitoring Tools) */}
-                {item.id === 'monitoring-tools' && (
+                {/* Inventory Collapsible Menu (placed directly below Calendar) */}
+                {item.id === 'calendar' && (
                   <div className="pt-0.5">
                     <button
                       type="button"
